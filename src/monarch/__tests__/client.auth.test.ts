@@ -217,4 +217,24 @@ describe("MonarchClient auth", () => {
 
     await expect(client.getMe()).rejects.toThrow(MonarchApiError);
   });
+
+  it("surfaces GraphQL error messages even when HTTP status is 400", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      jsonResponse(
+        {
+          errors: [{ message: 'Variable "$orderBy" is never used.' }],
+        },
+        400
+      );
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    await expect(client.getMe()).rejects.toThrow(
+      'Variable "$orderBy" is never used.'
+    );
+  });
 });

@@ -72,7 +72,6 @@ const GET_TRANSACTIONS_QUERY = `
     $offset: Int
     $limit: Int
     $filters: TransactionFilterInput
-    $orderBy: TransactionOrdering
   ) {
     allTransactions(filters: $filters) {
       totalCount
@@ -246,19 +245,22 @@ export function createMonarchClient(
       detail?: string;
     }>(response);
 
-    if (!response.ok) {
-      throw new MonarchApiError(
-        payload?.detail ?? `Monarch GraphQL request failed (${response.status})`,
-        response.status
-      );
-    }
-
     if (payload?.errors && payload.errors.length > 0) {
       const messages = payload.errors
         .map((e) => e.message)
         .filter(Boolean)
         .join("; ");
-      throw new MonarchApiError(messages || "Monarch GraphQL returned errors");
+      throw new MonarchApiError(
+        messages || `Monarch GraphQL returned errors (${response.status})`,
+        response.status
+      );
+    }
+
+    if (!response.ok) {
+      throw new MonarchApiError(
+        payload?.detail ?? `Monarch GraphQL request failed (${response.status})`,
+        response.status
+      );
     }
 
     if (!payload?.data) {
@@ -413,7 +415,6 @@ export function createMonarchClient(
         }>("GetTransactionsList", GET_TRANSACTIONS_QUERY, {
           offset,
           limit: pageSize,
-          orderBy: "date",
           filters: {
             startDate: params.startDate,
             endDate: params.endDate,
