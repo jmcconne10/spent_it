@@ -1,0 +1,525 @@
+import { describe, expect, it } from "vitest";
+import {
+  MonarchSessionExpiredError,
+  type MonarchCategory,
+  type MonarchClient,
+  type MonarchTag,
+  type MonarchTransaction,
+  type UpdateTransactionParams,
+} from "../../monarch/types.ts";
+import {
+  ParserTransientError,
+  type NoteParser,
+  type ParseResult,
+} from "../../parser/types.ts";
+import { createNodeSqliteExecutor } from "../../storage/nodeSqliteExecutor.ts";
+import { createNoteRepository } from "../../storage/noteRepository.ts";
+import { createSyncService } from "../syncService.ts";
+
+const CATEGORIES: MonarchCategory[] = [
+  { id: "cat-groceries", name: "Groceries", groupName: "Food & Dining" },
+  { id: "cat-sporting", name: "Sporting Goods", groupName: "Shopping" },
+];
+
+interface FakeMonarchHarness {
+  client: MonarchClient;
+  transactions: Map<string, MonarchTransaction>;
+  tags: MonarchTag[];
+  updateCalls: Array<{ id: string; updates: UpdateTransactionParams }>;
+  failNextWith?: Error;
+}
+
+function createFakeMonarch(
+  initialTransactions: MonarchTransaction[],
+  initialTags: MonarchTag[] = []
+): FakeMonarchHarness {
+  const transactions = new Map(initialTransactions.map((t) => [t.id, { ...t }]));
+  const tags = [...initialTags];
+  const updateCalls: Array<{ id: string; updates: UpdateTransactionParams }> = [];
+
+  const harness: FakeMonarchHarness = {
+    transactions,
+    tags,
+    updateCalls,
+    client: {
+      async login() {
+        return { status: "authenticated", token: "tok" };
+      },
+      async getMe() {
+        if (harness.failNextWith) {
+          const err = harness.failNextWith;
+          harness.failNextWith = undefined;
+          throw err;
+        }
+        return { id: "u-1", firstName: "Robin", email: "robin@example.com" };
+      },
+      async getCategories() {
+        return CATEGORIES;
+      },
+      async getTags() {
+        return [...tags];
+      },
+      async createTag(name: string, color = "#4A90D9") {
+        const tag: MonarchTag = { id: `tag-${tags.length + 1}`, name, color };
+        tags.push(tag);
+        return tag;
+      },
+      async getTransactions() {
+        return Array.from(transactions.values()).map((t) => ({
+          ...t,
+          tags: [...t.tags],
+        }));
+      },
+      async getTransaction(id: string) {
+        const t = transactions.get(id);
+        return t ? { ...t, tags: [...t.tags] } : null;
+      },
+      async updateTransaction(id: string, updates: UpdateTransactionParams) {
+        updateCalls.push({ id, updates });
+        const existing = transactions.get(id);
+        if (!existing) {
+          throw new Error(`Missing txn ${id}`);
+        }
+        const next: MonarchTransaction = {
+          ...existing,
+          ...(updates.categoryId !== undefined
+            ? { categoryId: updates.categoryId }
+            : {}),
+          ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
+          ...(updates.needsReview !== undefined
+            ? { needsReview: updates.needsReview }
+            : {}),
+          ...(updates.tagIds !== undefined
+            ? {
+                tags: updates.tagIds.map((tagId) => {
+                  const found = tags.find((t) => t.id === tagId);
+                  return found ?? { id: tagId, name: tagId, color: null };
+                }),
+              }
+            : {}),
+        };
+        transactions.set(id, next);
+        return next;
+      },
+    },
+  };
+
+  return harness;
+}
+
+function createFakeParser(
+  handler: (rawText: string) => Promise<ParseResult>
+): NoteParser {
+  return {
+    parse: async (input) => handler(input.rawText),
+  };
+}
+
+async function setupHarness(
+  initialTransactions: MonarchTransaction[],
+  parserHandler: (rawText: string) => Promise<ParseResult>,
+  initialTags: MonarchTag[] = []
+) {
+  const repo = createNoteRepository(createNodeSqliteExecutor(":memory:"));
+  await repo.init();
+  const monarch = createFakeMonarch(initialTransactions, initialTags);
+  const parser = createFakeParser(parserHandler);
+  const sync = createSyncService({
+    repo,
+    monarch: monarch.client,
+    parser,
+    getBaseCategoryGuide: async () => "## Sporting Goods\nKids sports gear",
+  });
+  return { repo, monarch, sync };
+}
+
+describe("SyncService", () => {
+  it("parses raw note, auto-creates per-person tag, appends note, sets category, and leaves needsReview untouched on confident match", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-walmart",
+          date: "2026-12-06",
+          amount: -52.47,
+          pending: false,
+          merchantName: "WM SUPERCENTER #1234",
+          categoryId: "cat-groceries",
+          notes: "Bank memo",
+          tags: [],
+          needsReview: true, // pre-existing Monarch review state should stay untouched on confident match
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-05",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 50,
+              description: "sporting equipment for the kids",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Sporting equipment for the kids",
+        },
+      })
+    );
+
+    const note = await repo.createRawNote({
+      id: "note-1",
+      rawText: "Walmart about $50 on sporting equipment for the kids",
+      capturedAt: "2026-12-05T18:30:00Z",
+    });
+
+    const result = await sync.runSync({ now: "2026-12-06T12:00:00Z" });
+    expect(result.ok).toBe(true);
+    expect(result.matchedCount).toBe(1);
+
+    // Auto-created Robin's note tag
+    expect(monarch.tags.map((t) => t.name)).toContain("Robin's note");
+
+    // Monarch transaction updated: appended note, category set, tag applied, needsReview untouched
+    const updatedTxn = monarch.transactions.get("txn-walmart")!;
+    expect(updatedTxn.categoryId).toBe("cat-sporting");
+    expect(updatedTxn.notes).toBe("Bank memo\nSporting equipment for the kids");
+    expect(updatedTxn.tags.map((t) => t.name)).toEqual(["Robin's note"]);
+    expect(updatedTxn.needsReview).toBe(true);
+    expect(monarch.updateCalls[0]?.updates.needsReview).toBeUndefined();
+
+    // Local note stores permanent link + pre-claim snapshot
+    const saved = await repo.getById(note.id);
+    expect(saved?.status).toBe("matched");
+    expect(saved?.claim).toMatchObject({
+      monarchTransactionId: "txn-walmart",
+      originalCategoryId: "cat-groceries",
+      originalNote: "Bank memo",
+      originalNeedsReview: true,
+      originalTagIds: [],
+      appliedNote: "Sporting equipment for the kids",
+    });
+  });
+
+  it("supports dry-run mode without creating tags, mutating Monarch, or changing note match status", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-1",
+          date: "2026-12-06",
+          amount: -50,
+          pending: false,
+          merchantName: "WM SUPERCENTER",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-05",
+          parts: [
+            { categoryId: "cat-sporting", amount: 50, description: "cleats" },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Cleats",
+        },
+      })
+    );
+
+    const note = await repo.createRawNote({
+      id: "note-dry",
+      rawText: "Walmart $50 cleats",
+      capturedAt: "2026-12-05T18:30:00Z",
+    });
+
+    const result = await sync.runSync({
+      now: "2026-12-06T12:00:00Z",
+      dryRun: true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.plannedWrites).toHaveLength(1);
+    expect(result.plannedWrites[0]?.transactionId).toBe("txn-1");
+    expect(monarch.updateCalls).toHaveLength(0);
+    expect(monarch.tags).toHaveLength(0);
+    expect((await repo.getById(note.id))?.status).toBe("parsed_pending_match");
+  });
+
+  it("sets needsReview=true on ties, then clears needsReview on confirmTie, or reverts old txn on linkTransaction switch", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-a",
+          date: "2026-12-06",
+          amount: -49.5,
+          pending: false,
+          merchantName: "AMZN MKTP US*1A2B",
+          categoryId: "cat-groceries",
+          notes: "Original A",
+          tags: [],
+          needsReview: false,
+        },
+        {
+          id: "txn-b",
+          date: "2026-12-06",
+          amount: -50.8,
+          pending: false,
+          merchantName: "AMAZON.COM*9Z8Y",
+          categoryId: "cat-groceries",
+          notes: "Original B",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Amazon",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-05",
+          parts: [
+            { categoryId: "cat-sporting", amount: 50, description: "basketball" },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Basketball",
+        },
+      }),
+      [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }]
+    );
+
+    const note = await repo.createRawNote({
+      id: "note-tie",
+      rawText: "Amazon $50 basketball",
+      capturedAt: "2026-12-05T18:00:00Z",
+    });
+
+    await sync.runSync({ now: "2026-12-06T12:00:00Z" });
+    const tiedNote = await repo.getById(note.id);
+    expect(tiedNote?.status).toBe("matched_tie");
+    expect(monarch.transactions.get("txn-a")?.needsReview).toBe(true);
+
+    // Switch from txn-a to txn-b -> reverts txn-a cleanly and claims txn-b cleanly
+    await sync.linkTransaction(note.id, "txn-b", "2026-12-06T13:00:00Z");
+
+    const txnA = monarch.transactions.get("txn-a")!;
+    expect(txnA.categoryId).toBe("cat-groceries");
+    expect(txnA.notes).toBe("Original A");
+    expect(txnA.needsReview).toBe(false);
+    expect(txnA.tags).toEqual([]);
+
+    const txnB = monarch.transactions.get("txn-b")!;
+    expect(txnB.categoryId).toBe("cat-sporting");
+    expect(txnB.notes).toBe("Original B\nBasketball");
+    expect(txnB.needsReview).toBe(false);
+    expect(txnB.tags.map((t) => t.name)).toEqual(["Robin's note"]);
+    expect((await repo.getById(note.id))?.status).toBe("matched");
+  });
+
+  it("re-fetches before claiming and skips if partner phone already tagged the transaction", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-race",
+          date: "2026-12-06",
+          amount: -50,
+          pending: false,
+          merchantName: "WM SUPERCENTER",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-05",
+          parts: [
+            { categoryId: "cat-sporting", amount: 50, description: "cleats" },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Cleats",
+        },
+      }),
+      [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }]
+    );
+
+    // Simulate Joe's phone claiming txn-race right between getTransactions and getTransaction re-fetch
+    const origGetTxn = monarch.client.getTransaction.bind(monarch.client);
+    monarch.client.getTransaction = async (id: string) => {
+      const txn = await origGetTxn(id);
+      if (txn && id === "txn-race") {
+        return {
+          ...txn,
+          tags: [{ id: "tag-joe", name: "Joe's note", color: "#50B83C" }],
+        };
+      }
+      return txn;
+    };
+
+    const note = await repo.createRawNote({
+      id: "note-race",
+      rawText: "Walmart $50 cleats",
+      capturedAt: "2026-12-05T18:00:00Z",
+    });
+
+    await sync.runSync({ now: "2026-12-06T12:00:00Z" });
+    expect(monarch.updateCalls).toHaveLength(0);
+    expect((await repo.getById(note.id))?.status).toBe("parsed_pending_match");
+  });
+
+  it("handles transient parser errors without marking red, marks semantic parse failures needs_review, and marks expired unmatched notes never_matched", async () => {
+    let callCount = 0;
+    const { repo, sync } = await setupHarness([], async (rawText) => {
+      callCount++;
+      if (rawText === "offline note") {
+        throw new ParserTransientError("Offline");
+      }
+      if (rawText === "gibberish") {
+        return {
+          status: "needs_review",
+          reason: "Could not identify a store name.",
+          engine: "gemini",
+        };
+      }
+      return {
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Target",
+          approximateAmount: 25,
+          purchasedAt: "2026-12-01",
+          parts: [
+            { categoryId: "cat-groceries", amount: 25, description: "snacks" },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Snacks",
+        },
+      };
+    });
+
+    await repo.createRawNote({
+      id: "n-offline",
+      rawText: "offline note",
+      capturedAt: "2026-12-12T10:00:00Z",
+    });
+    await repo.createRawNote({
+      id: "n-bad",
+      rawText: "gibberish",
+      capturedAt: "2026-12-12T10:00:00Z",
+    });
+    await repo.createRawNote({
+      id: "n-old",
+      rawText: "Target $25 snacks",
+      capturedAt: "2026-12-01T10:00:00Z",
+    });
+
+    await sync.runSync({ now: "2026-12-12T12:00:00Z" });
+
+    expect(callCount).toBe(3);
+    expect((await repo.getById("n-offline"))?.status).toBe("raw_pending_parse");
+    expect((await repo.getById("n-bad"))?.status).toBe("needs_review");
+    expect((await repo.getById("n-old"))?.status).toBe("never_matched");
+  });
+
+  it("syncs repeated edits on a matched note without duplicating pre-existing note text, and reverts Monarch on deleteNote", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-edit",
+          date: "2026-12-06",
+          amount: -50,
+          pending: false,
+          merchantName: "WM SUPERCENTER",
+          categoryId: "cat-groceries",
+          notes: "Bank memo",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-05",
+          parts: [
+            { categoryId: "cat-sporting", amount: 50, description: "cleats" },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Cleats",
+        },
+      }),
+      [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }]
+    );
+
+    const note = await repo.createRawNote({
+      id: "note-edit",
+      rawText: "Walmart $50 cleats",
+      capturedAt: "2026-12-05T18:00:00Z",
+    });
+
+    await sync.runSync({ now: "2026-12-06T12:00:00Z" });
+
+    await sync.editNote(
+      note.id,
+      { primaryCategoryId: "cat-groceries", conciseNote: "Soccer cleats + socks" },
+      "2026-12-06T13:00:00Z"
+    );
+    await sync.editNote(
+      note.id,
+      { conciseNote: "Kids soccer cleats and shin guards" },
+      "2026-12-06T13:05:00Z"
+    );
+
+    expect(monarch.transactions.get("txn-edit")?.notes).toBe(
+      "Bank memo\nKids soccer cleats and shin guards"
+    );
+    expect(monarch.transactions.get("txn-edit")?.categoryId).toBe("cat-groceries");
+
+    // Delete reverts Monarch cleanly
+    await sync.deleteNote(note.id);
+    expect(await repo.getById(note.id)).toBeNull();
+    const reverted = monarch.transactions.get("txn-edit")!;
+    expect(reverted.categoryId).toBe("cat-groceries");
+    expect(reverted.notes).toBe("Bank memo");
+    expect(reverted.tags).toEqual([]);
+  });
+
+  it("records Monarch session expiry in sync metadata for the red banner while preserving lastSyncSucceededAt", async () => {
+    const { repo, monarch, sync } = await setupHarness([], async () => ({
+      status: "needs_review",
+      reason: "unused",
+      engine: "apple",
+    }));
+
+    await sync.runSync({ now: "2026-12-05T18:00:00Z" });
+    expect(await repo.getSyncMetadata()).toEqual({
+      lastSyncSucceededAt: "2026-12-05T18:00:00Z",
+      lastSyncError: null,
+    });
+
+    monarch.failNextWith = new MonarchSessionExpiredError();
+    const failed = await sync.runSync({ now: "2026-12-06T09:00:00Z" });
+
+    expect(failed.ok).toBe(false);
+    expect(failed.isAuthError).toBe(true);
+    expect(await repo.getSyncMetadata()).toEqual({
+      lastSyncSucceededAt: "2026-12-05T18:00:00Z",
+      lastSyncError: "Monarch session expired. Please sign in again.",
+    });
+  });
+});
