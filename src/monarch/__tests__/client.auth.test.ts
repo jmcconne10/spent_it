@@ -50,7 +50,7 @@ describe("MonarchClient auth", () => {
       username: "joe@example.com",
       password: "secret-password",
       supports_mfa: true,
-      trusted_device: false,
+      trusted_device: true,
     });
   });
 

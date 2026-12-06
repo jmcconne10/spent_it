@@ -54,11 +54,15 @@ export function getAppRuntime(): Promise<AppRuntime> {
 }
 
 async function initAppRuntime(): Promise<AppRuntime> {
+  const secureStoreOptions: SecureStore.SecureStoreOptions = {
+    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+  };
   const sessionStore = createSessionStore(
     {
-      getItem: (key) => SecureStore.getItemAsync(key),
-      setItem: (key, value) => SecureStore.setItemAsync(key, value),
-      deleteItem: (key) => SecureStore.deleteItemAsync(key),
+      getItem: (key) => SecureStore.getItemAsync(key, secureStoreOptions),
+      setItem: (key, value) =>
+        SecureStore.setItemAsync(key, value, secureStoreOptions),
+      deleteItem: (key) => SecureStore.deleteItemAsync(key, secureStoreOptions),
     },
     {
       generateUuid: () => Crypto.randomUUID(),

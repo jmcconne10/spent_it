@@ -276,7 +276,7 @@ export function createMonarchClient(
         username: params.email,
         password: params.password,
         supports_mfa: true,
-        trusted_device: false,
+        trusted_device: true,
       };
       if (params.mfaCode) {
         payload.totp = params.mfaCode;
