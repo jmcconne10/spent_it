@@ -1,0 +1,109 @@
+export interface SecureStoreAdapter {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  deleteItem(key: string): Promise<void>;
+}
+
+export interface SessionStore {
+  getToken(): Promise<string | null>;
+  setToken(token: string): Promise<void>;
+  clearToken(): Promise<void>;
+  getOrCreateDeviceUuid(): Promise<string>;
+  getTagNameOverride(): Promise<string | null>;
+  setTagNameOverride(tagName: string | null): Promise<void>;
+}
+
+export interface SessionStoreOptions {
+  generateUuid?: () => string;
+}
+
+const KEY_MONARCH_TOKEN = "spent_it.monarch_token";
+const KEY_DEVICE_UUID = "spent_it.device_uuid";
+const KEY_TAG_OVERRIDE = "spent_it.tag_override";
+
+export function createSessionStore(
+  secureStore: SecureStoreAdapter,
+  options: SessionStoreOptions = {}
+): SessionStore {
+  const generateUuid = options.generateUuid ?? defaultGenerateUuid;
+
+  return {
+    async getToken(): Promise<string | null> {
+      return secureStore.getItem(KEY_MONARCH_TOKEN);
+    },
+
+    async setToken(token: string): Promise<void> {
+      await secureStore.setItem(KEY_MONARCH_TOKEN, token);
+    },
+
+    async clearToken(): Promise<void> {
+      await secureStore.deleteItem(KEY_MONARCH_TOKEN);
+    },
+
+    async getOrCreateDeviceUuid(): Promise<string> {
+      const existing = await secureStore.getItem(KEY_DEVICE_UUID);
+      if (existing) {
+        return existing;
+      }
+      const created = generateUuid();
+      await secureStore.setItem(KEY_DEVICE_UUID, created);
+      return created;
+    },
+
+    async getTagNameOverride(): Promise<string | null> {
+      return secureStore.getItem(KEY_TAG_OVERRIDE);
+    },
+
+    async setTagNameOverride(tagName: string | null): Promise<void> {
+      const trimmed = tagName?.trim() ?? "";
+      if (!trimmed) {
+        await secureStore.deleteItem(KEY_TAG_OVERRIDE);
+        return;
+      }
+      await secureStore.setItem(KEY_TAG_OVERRIDE, trimmed);
+    },
+  };
+}
+
+export interface BiometricAuthAdapter {
+  hasHardware(): Promise<boolean>;
+  isEnrolled(): Promise<boolean>;
+  authenticate(promptMessage: string): Promise<{
+    success: boolean;
+    error?: string;
+  }>;
+}
+
+export type UnlockResult =
+  | { unlocked: true }
+  | { unlocked: false; reason: string };
+
+export async function unlockWithBiometrics(
+  adapter: BiometricAuthAdapter
+): Promise<UnlockResult> {
+  const hasHardware = await adapter.hasHardware();
+  const isEnrolled = await adapter.isEnrolled();
+  if (!hasHardware || !isEnrolled) {
+    return { unlocked: true };
+  }
+
+  const result = await adapter.authenticate("Unlock Spent It");
+  if (result.success) {
+    return { unlocked: true };
+  }
+  return {
+    unlocked: false,
+    reason: result.error ?? "Authentication failed",
+  };
+}
+
+function defaultGenerateUuid(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}

@@ -1,0 +1,56 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { ExpoConfig } from "expo/config";
+
+const BUNDLE_ID = "com.joemcconnell.spentit";
+const APP_GROUP_ID = "group.com.joemcconnell.spentit";
+const googleServicesPath = path.resolve(
+  __dirname,
+  "GoogleService-Info.plist"
+);
+const hasGoogleServices = fs.existsSync(googleServicesPath);
+
+const config: ExpoConfig = {
+  name: "Spent It",
+  slug: "spent-it",
+  version: "1.0.0",
+  orientation: "portrait",
+  scheme: "spentit",
+  userInterfaceStyle: "automatic",
+  ios: {
+    bundleIdentifier: BUNDLE_ID,
+    supportsTablet: false,
+    ...(hasGoogleServices
+      ? { googleServicesFile: "./GoogleService-Info.plist" }
+      : {}),
+    entitlements: {
+      "com.apple.security.application-groups": [APP_GROUP_ID],
+    },
+    infoPlist: {
+      NSFaceIDUsageDescription:
+        "Spent It uses Face ID to protect your purchase log and Monarch Money session.",
+      UIBackgroundModes: ["fetch"],
+    },
+  },
+  plugins: [
+    "expo-sqlite",
+    "expo-secure-store",
+    [
+      "expo-local-authentication",
+      {
+        faceIDPermission:
+          "Spent It uses Face ID to protect your purchase log and Monarch Money session.",
+      },
+    ],
+    "expo-background-task",
+    ...(hasGoogleServices
+      ? ["@react-native-firebase/app", "@react-native-firebase/app-check"]
+      : []),
+  ],
+  extra: {
+    appGroupId: APP_GROUP_ID,
+    firebaseConfigured: hasGoogleServices,
+  },
+};
+
+export default config;

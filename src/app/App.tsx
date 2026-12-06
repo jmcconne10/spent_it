@@ -1,0 +1,301 @@
+import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
+import { StatusBar } from "expo-status-bar";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import type { MonarchCategory, MonarchClient } from "../monarch/types.ts";
+import type { ParserEngine } from "../parser/types.ts";
+import type {
+  HomeSections,
+  PurchaseNote,
+  SyncMetadata,
+} from "../storage/types.ts";
+import { unlockWithBiometrics } from "./authSession.ts";
+import { registerBackgroundSync } from "./backgroundSync.ts";
+import { getAppRuntime, type AppRuntime } from "./runtime.ts";
+import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
+import { HomeScreen } from "./screens/HomeScreen.tsx";
+import { LockScreen } from "./screens/LockScreen.tsx";
+import { LoginScreen } from "./screens/LoginScreen.tsx";
+import { QuickAddScreen } from "./screens/QuickAddScreen.tsx";
+import { SettingsScreen } from "./screens/SettingsScreen.tsx";
+import { colors } from "./theme.ts";
+
+type ActiveScreen =
+  | { name: "home" }
+  | { name: "detail"; noteId: string }
+  | { name: "quick_add" }
+  | { name: "settings" };
+
+export function App() {
+  const [runtime, setRuntime] = useState<AppRuntime | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [monarch, setMonarch] = useState<MonarchClient | null>(null);
+  const [screen, setScreen] = useState<ActiveScreen>({ name: "home" });
+  const [sections, setSections] = useState<HomeSections>({
+    needsAttention: [],
+    today: [],
+    recent: [],
+  });
+  const [selectedNote, setSelectedNote] = useState<PurchaseNote | null>(null);
+  const [categories, setCategories] = useState<MonarchCategory[]>([]);
+  const [syncMetadata, setSyncMetadata] = useState<SyncMetadata>({
+    lastSyncSucceededAt: null,
+    lastSyncError: null,
+  });
+  const [authExpired, setAuthExpired] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [defaultTagName, setDefaultTagName] = useState<string | null>(null);
+  const [tagOverride, setTagOverride] = useState<string | null>(null);
+  const [activeEngine, setActiveEngine] = useState<ParserEngine>("gemini");
+  const [baseGuide, setBaseGuide] = useState("");
+  const appStateRef = useRef(AppState.currentState);
+
+  const attemptUnlock = useCallback(async (rt: AppRuntime) => {
+    setUnlockError(null);
+    const res = await unlockWithBiometrics(rt.biometrics);
+    if (res.unlocked) {
+      setUnlocked(true);
+    } else {
+      setUnlocked(false);
+      setUnlockError(res.reason);
+    }
+  }, []);
+
+  const reloadLocalState = useCallback(async (rt: AppRuntime) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const [nextSections, nextMeta, nextGuide, nextOverride, engine] =
+      await Promise.all([
+        rt.repo.getHomeSections(todayIso),
+        rt.repo.getSyncMetadata(),
+        rt.guideStore.getBaseGuide(),
+        rt.sessionStore.getTagNameOverride(),
+        rt.parser.getActiveEngine(),
+      ]);
+    setSections(nextSections);
+    setSyncMetadata(nextMeta);
+    setBaseGuide(nextGuide);
+    setTagOverride(nextOverride);
+    setActiveEngine(engine);
+  }, []);
+
+  const runFullSync = useCallback(
+    async (rt: AppRuntime, client: MonarchClient) => {
+      setRefreshing(true);
+      try {
+        await rt.drainSiriInbox();
+        const sync = rt.createSync(client);
+        const result = await sync.runSync();
+        setAuthExpired(result.isAuthError);
+
+        if (result.ok) {
+          try {
+            const [me, cats] = await Promise.all([
+              client.getMe(),
+              client.getCategories(),
+            ]);
+            setUserEmail(me.email);
+            setDefaultTagName(`${me.firstName}'s note`);
+            setCategories(cats);
+          } catch {
+            // Keep existing cached metadata on transient follow-up fetch errors.
+          }
+        }
+        await reloadLocalState(rt);
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [reloadLocalState]
+  );
+
+  // Initial startup
+  useEffect(() => {
+    let active = true;
+    getAppRuntime().then(async (rt) => {
+      if (!active) return;
+      setRuntime(rt);
+      await registerBackgroundSync().catch(() => {});
+      await attemptUnlock(rt);
+
+      const storedToken = await rt.sessionStore.getToken();
+      const client = await rt.createMonarch(storedToken ?? undefined);
+      setToken(storedToken);
+      setMonarch(client);
+      await reloadLocalState(rt);
+      if (storedToken) {
+        await runFullSync(rt, client);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [attemptUnlock, reloadLocalState, runFullSync]);
+
+  // Re-sync when returning to foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const wasBackground =
+        appStateRef.current === "background" ||
+        appStateRef.current === "inactive";
+      appStateRef.current = nextState;
+
+      if (wasBackground && nextState === "active" && runtime) {
+        if (monarch && token) {
+          void runFullSync(runtime, monarch);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [runtime, monarch, token, runFullSync]);
+
+  if (!runtime || !monarch) {
+    return (
+      <SafeAreaProvider>
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color={colors.accent} />
+        </View>
+      </SafeAreaProvider>
+    );
+  }
+
+  return (
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="dark" />
+        {!unlocked ? (
+          <LockScreen
+            errorMessage={unlockError}
+            onUnlock={() => void attemptUnlock(runtime)}
+          />
+        ) : !token ? (
+          <LoginScreen
+            monarch={monarch}
+            onAuthenticated={async (newToken) => {
+              await runtime.sessionStore.setToken(newToken);
+              const authedClient = await runtime.createMonarch(newToken);
+              setToken(newToken);
+              setMonarch(authedClient);
+              setAuthExpired(false);
+              await runFullSync(runtime, authedClient);
+            }}
+          />
+        ) : screen.name === "quick_add" ? (
+          <QuickAddScreen
+            onSaveRawNote={async (rawText) => {
+              await runtime.repo.createRawNote({
+                rawText,
+                capturedAt: new Date().toISOString(),
+              });
+              await reloadLocalState(runtime);
+              void runFullSync(runtime, monarch);
+            }}
+            onCancel={() => setScreen({ name: "home" })}
+          />
+        ) : screen.name === "settings" ? (
+          <SettingsScreen
+            userEmail={userEmail}
+            defaultTagName={defaultTagName}
+            tagOverride={tagOverride}
+            activeEngine={activeEngine}
+            baseCategoryGuide={baseGuide}
+            onSaveTagOverride={async (next) => {
+              await runtime.sessionStore.setTagNameOverride(next);
+              setTagOverride(next);
+            }}
+            onImportBaseGuide={async () => {
+              const picked = await DocumentPicker.getDocumentAsync({
+                type: ["text/markdown", "text/plain", "*/*"],
+                copyToCacheDirectory: true,
+              });
+              if (picked.canceled || !picked.assets[0]) {
+                return;
+              }
+              const file = new File(picked.assets[0].uri);
+              const content = await file.text();
+              await runtime.guideStore.importBaseGuide(content);
+              setBaseGuide(await runtime.guideStore.getBaseGuide());
+            }}
+            onSignOut={async () => {
+              await runtime.sessionStore.clearToken();
+              const freshClient = await runtime.createMonarch();
+              setToken(null);
+              setMonarch(freshClient);
+              setScreen({ name: "home" });
+            }}
+            onBack={() => setScreen({ name: "home" })}
+          />
+        ) : screen.name === "detail" && selectedNote ? (
+          <EntryDetailScreen
+            note={selectedNote}
+            categories={categories}
+            monarch={monarch}
+            onSaveEdits={async (updates) => {
+              const sync = runtime.createSync(monarch);
+              await sync.editNote(selectedNote.id, updates);
+              await reloadLocalState(runtime);
+            }}
+            onConfirmTie={async () => {
+              const sync = runtime.createSync(monarch);
+              await sync.confirmTie(selectedNote.id);
+              await reloadLocalState(runtime);
+            }}
+            onLinkTransaction={async (txnId) => {
+              const sync = runtime.createSync(monarch);
+              await sync.linkTransaction(selectedNote.id, txnId);
+              await reloadLocalState(runtime);
+            }}
+            onDelete={async () => {
+              const sync = runtime.createSync(monarch);
+              await sync.deleteNote(selectedNote.id);
+              await reloadLocalState(runtime);
+            }}
+            onBack={() => {
+              setSelectedNote(null);
+              setScreen({ name: "home" });
+            }}
+          />
+        ) : (
+          <HomeScreen
+            sections={sections}
+            categories={categories}
+            syncMetadata={syncMetadata}
+            authExpired={authExpired}
+            refreshing={refreshing}
+            onRefresh={() => void runFullSync(runtime, monarch)}
+            onSelectNote={(note) => {
+              setSelectedNote(note);
+              setScreen({ name: "detail", noteId: note.id });
+            }}
+            onQuickAdd={() => setScreen({ name: "quick_add" })}
+            onOpenSettings={() => setScreen({ name: "settings" })}
+            onReLogin={async () => {
+              await runtime.sessionStore.clearToken();
+              const freshClient = await runtime.createMonarch();
+              setToken(null);
+              setMonarch(freshClient);
+              setAuthExpired(false);
+            }}
+          />
+        )}
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.surface,
+  },
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.background,
+  },
+});
