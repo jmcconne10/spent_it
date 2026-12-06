@@ -37,7 +37,7 @@ describe("createGeminiNoteParser", () => {
       baseCategoryGuide: "## Sporting Goods\nSports gear",
     });
 
-    expect(seenPrompt).toContain("cat-sporting: Sporting Goods (Shopping)");
+    expect(seenPrompt).toContain("- Sporting Goods (Shopping)");
     expect(seenPrompt).toContain("## Sporting Goods");
     expect(result).toEqual({
       status: "parsed",

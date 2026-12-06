@@ -41,8 +41,8 @@ import FoundationModels
 @available(iOS 26.0, *)
 @Generable
 struct GeneratedPurchasePart: Codable {
-  @Guide(description: "Exact Monarch category ID selected from the provided list")
-  var categoryId: String
+  @Guide(description: "Exact Monarch category name copied from the Monarch Categories list, e.g. Groceries or Restaurants & Bars")
+  var categoryName: String
 
   @Guide(description: "Optional positive dollar amount for this part, or nil if unstated")
   var amount: Double?

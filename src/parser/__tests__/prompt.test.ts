@@ -14,8 +14,10 @@ describe("buildParsePrompt", () => {
     });
 
     expect(prompt).toContain("2026-12-05T18:30:00Z");
-    expect(prompt).toContain("cat-1: Groceries (Food & Dining)");
-    expect(prompt).toContain("cat-2: Sporting Goods (Shopping)");
+    expect(prompt).toContain("- Groceries (Food & Dining)");
+    expect(prompt).toContain("- Sporting Goods (Shopping)");
+    expect(prompt).not.toContain("cat-1:");
+    expect(prompt).toContain("categoryName");
     expect(prompt).toContain("## Sporting Goods");
     expect(prompt).toContain("Kids sports gear, balls, cleats.");
     expect(prompt).toContain(

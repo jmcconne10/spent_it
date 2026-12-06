@@ -261,4 +261,31 @@ describe("validateParsedPurchase", () => {
     });
     expect(nonNumericPart.status).toBe("needs_review");
   });
+
+  it("resolves human-readable categoryName (case-insensitive or with group suffix) to real Monarch categoryId", () => {
+    const result = validateParsedPurchase({
+      rawModelOutput: {
+        store: "Chipotle",
+        approximateAmount: 16,
+        purchasedAt: null,
+        parts: [
+          {
+            categoryName: "groceries (Food & Dining)",
+            amount: 16,
+            description: "burrito bowl",
+          },
+        ],
+        conciseNote: "Burrito bowl",
+      },
+      capturedAt: "2026-12-05T18:30:00Z",
+      categories: CATEGORIES,
+      engine: "apple",
+    });
+
+    expect(result.status).toBe("parsed");
+    if (result.status === "parsed") {
+      expect(result.purchase.primaryCategoryId).toBe("cat-groceries");
+      expect(result.purchase.parts[0]?.categoryId).toBe("cat-groceries");
+    }
+  });
 });

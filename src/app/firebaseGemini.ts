@@ -40,7 +40,7 @@ const firebasePurchaseSchema = Schema.object({
     parts: Schema.array({
       items: Schema.object({
         properties: {
-          categoryId: Schema.string(),
+          categoryName: Schema.string(),
           amount: Schema.number({ nullable: true }),
           description: Schema.string(),
         },

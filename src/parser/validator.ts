@@ -58,6 +58,9 @@ export function validateParsedPurchase(
   }
 
   const validCategoryIds = new Set(categories.map((c) => c.id));
+  const categoryIdByLowerName = new Map(
+    categories.map((c) => [c.name.trim().toLowerCase(), c.id])
+  );
   const parts: ParsedPurchasePart[] = [];
 
   for (const rawPart of parsedObject.parts) {
@@ -70,12 +73,21 @@ export function validateParsedPurchase(
     }
 
     const partObj = rawPart as Record<string, unknown>;
-    const categoryId =
-      typeof partObj.categoryId === "string" ? partObj.categoryId.trim() : "";
-    if (!categoryId || !validCategoryIds.has(categoryId)) {
+    const rawCategory =
+      typeof partObj.categoryName === "string" && partObj.categoryName.trim()
+        ? partObj.categoryName.trim()
+        : typeof partObj.categoryId === "string"
+          ? partObj.categoryId.trim()
+          : "";
+    const categoryId = resolveCategoryId(
+      rawCategory,
+      validCategoryIds,
+      categoryIdByLowerName
+    );
+    if (!categoryId) {
       return {
         status: "needs_review",
-        reason: `Unrecognized Monarch category ID: "${categoryId}".`,
+        reason: `Unrecognized Monarch category: "${rawCategory}".`,
         engine,
       };
     }
@@ -119,6 +131,27 @@ export function validateParsedPurchase(
       conciseNote,
     },
   };
+}
+
+function resolveCategoryId(
+  rawCategory: string,
+  validCategoryIds: Set<string>,
+  categoryIdByLowerName: Map<string, string>
+): string | null {
+  if (!rawCategory) {
+    return null;
+  }
+  if (validCategoryIds.has(rawCategory)) {
+    return rawCategory;
+  }
+  const lower = rawCategory.toLowerCase();
+  const exactNameMatch = categoryIdByLowerName.get(lower);
+  if (exactNameMatch) {
+    return exactNameMatch;
+  }
+  // Handle models echoing "- Groceries (Food & Dining)" with the parenthetical group
+  const withoutGroup = lower.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return categoryIdByLowerName.get(withoutGroup) ?? null;
 }
 
 function coerceToObject(raw: unknown): Record<string, unknown> | null {

@@ -25,11 +25,11 @@ export const PURCHASE_RESPONSE_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          categoryId: { type: "string" },
+          categoryName: { type: "string" },
           amount: { type: "number", nullable: true },
           description: { type: "string" },
         },
-        required: ["categoryId", "description"],
+        required: ["categoryName", "description"],
       },
     },
     conciseNote: { type: "string" },
