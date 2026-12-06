@@ -1,0 +1,37 @@
+import type { ParseInput } from "./types.ts";
+
+export function buildParsePrompt(input: ParseInput): string {
+  const categoryLines = input.categories
+    .map((cat) =>
+      cat.groupName
+        ? `- ${cat.id}: ${cat.name} (${cat.groupName})`
+        : `- ${cat.id}: ${cat.name}`
+    )
+    .join("\n");
+
+  const guideSection = input.baseCategoryGuide.trim()
+    ? input.baseCategoryGuide.trim()
+    : "(No category guide provided.)";
+
+  return [
+    "You extract structured purchase details from a spoken note for Monarch Money.",
+    "Return JSON only matching this shape:",
+    '{ "store": string, "approximateAmount": number | null, "purchasedAt": string | null, "parts": [{ "categoryId": string, "amount": number | null, "description": string }], "conciseNote": string }',
+    "",
+    "Rules:",
+    "- Pick every categoryId strictly from the Monarch Categories list below. Never invent a category ID.",
+    "- If the user omits the total amount, set approximateAmount to null.",
+    `- Note capture timestamp is ${input.capturedAt}. If the user mentions a relative or past date (like "yesterday"), return an ISO date (YYYY-MM-DD) in purchasedAt; otherwise set purchasedAt to null.`,
+    "- List the primary/main category first in parts. If multiple items/categories are mentioned, include each in parts and summarize all of them concisely in conciseNote (e.g. \"Groceries; also ~$30 dog food\").",
+    "- Keep conciseNote clean and readable (drop filler words like \"um\" or \"just went to\").",
+    "",
+    "Monarch Categories:",
+    categoryLines,
+    "",
+    "Category Guide:",
+    guideSection,
+    "",
+    "Spoken Note:",
+    input.rawText.trim(),
+  ].join("\n");
+}

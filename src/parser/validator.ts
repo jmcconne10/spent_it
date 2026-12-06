@@ -1,0 +1,194 @@
+import type { MonarchCategory } from "../monarch/types.ts";
+import type {
+  ParsedPurchasePart,
+  ParseResult,
+  ParserEngine,
+} from "./types.ts";
+
+export interface ValidateParsedPurchaseParams {
+  rawModelOutput: unknown;
+  capturedAt: string;
+  categories: MonarchCategory[];
+  engine: ParserEngine;
+}
+
+export function validateParsedPurchase(
+  params: ValidateParsedPurchaseParams
+): ParseResult {
+  const { capturedAt, categories, engine } = params;
+
+  const parsedObject = coerceToObject(params.rawModelOutput);
+  if (!parsedObject) {
+    return {
+      status: "needs_review",
+      reason: "Parser output was not a valid JSON object.",
+      engine,
+    };
+  }
+
+  const store =
+    typeof parsedObject.store === "string" ? parsedObject.store.trim() : "";
+  if (!store) {
+    return {
+      status: "needs_review",
+      reason: "Could not identify a store name.",
+      engine,
+    };
+  }
+
+  const approximateAmount = parseOptionalPositiveAmount(
+    parsedObject.approximateAmount
+  );
+  if (approximateAmount === "invalid") {
+    return {
+      status: "needs_review",
+      reason: "Approximate amount was invalid.",
+      engine,
+    };
+  }
+
+  const purchasedAt = parseDateOrFallback(parsedObject.purchasedAt, capturedAt);
+
+  if (!Array.isArray(parsedObject.parts) || parsedObject.parts.length === 0) {
+    return {
+      status: "needs_review",
+      reason: "Parser did not identify any purchase categories.",
+      engine,
+    };
+  }
+
+  const validCategoryIds = new Set(categories.map((c) => c.id));
+  const parts: ParsedPurchasePart[] = [];
+
+  for (const rawPart of parsedObject.parts) {
+    if (!rawPart || typeof rawPart !== "object" || Array.isArray(rawPart)) {
+      return {
+        status: "needs_review",
+        reason: "Parser returned a malformed purchase part.",
+        engine,
+      };
+    }
+
+    const partObj = rawPart as Record<string, unknown>;
+    const categoryId =
+      typeof partObj.categoryId === "string" ? partObj.categoryId.trim() : "";
+    if (!categoryId || !validCategoryIds.has(categoryId)) {
+      return {
+        status: "needs_review",
+        reason: `Unrecognized Monarch category ID: "${categoryId}".`,
+        engine,
+      };
+    }
+
+    const partAmount = parseOptionalPositiveAmount(partObj.amount);
+    if (partAmount === "invalid") {
+      return {
+        status: "needs_review",
+        reason: "Purchase part amount was invalid.",
+        engine,
+      };
+    }
+
+    const description =
+      typeof partObj.description === "string" ? partObj.description.trim() : "";
+
+    parts.push({
+      categoryId,
+      amount: partAmount,
+      description,
+    });
+  }
+
+  const primaryPart = selectPrimaryPart(parts);
+  const primaryCategoryId = primaryPart.categoryId;
+  const rawNote =
+    typeof parsedObject.conciseNote === "string"
+      ? parsedObject.conciseNote.trim()
+      : "";
+  const conciseNote = rawNote || buildFallbackConciseNote(parts, primaryPart);
+
+  return {
+    status: "parsed",
+    engine,
+    purchase: {
+      store,
+      approximateAmount,
+      purchasedAt,
+      parts,
+      primaryCategoryId,
+      conciseNote,
+    },
+  };
+}
+
+function coerceToObject(raw: unknown): Record<string, unknown> | null {
+  let candidate: unknown = raw;
+  if (typeof candidate === "string") {
+    try {
+      candidate = JSON.parse(candidate);
+    } catch {
+      return null;
+    }
+  }
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return null;
+  }
+  return candidate as Record<string, unknown>;
+}
+
+function parseOptionalPositiveAmount(value: unknown): number | null | "invalid" {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return "invalid";
+  }
+  return value;
+}
+
+function parseDateOrFallback(value: unknown, fallback: string): string {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return fallback;
+  }
+  if (Number.isNaN(Date.parse(trimmed))) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+function selectPrimaryPart(parts: ParsedPurchasePart[]): ParsedPurchasePart {
+  let primary = parts[0]!;
+  let highestAmount = primary.amount ?? -1;
+
+  for (const part of parts.slice(1)) {
+    if (part.amount !== null && part.amount > highestAmount) {
+      primary = part;
+      highestAmount = part.amount;
+    }
+  }
+  return primary;
+}
+
+function buildFallbackConciseNote(
+  parts: ParsedPurchasePart[],
+  primary: ParsedPurchasePart
+): string {
+  const mainLabel = primary.description || "Purchase";
+  const others = parts.filter((part) => part !== primary);
+  if (others.length === 0) {
+    return mainLabel;
+  }
+
+  const extras = others
+    .map((part) => {
+      const amountPrefix = part.amount !== null ? `~$${part.amount} ` : "";
+      return `${amountPrefix}${part.description || "other item"}`.trim();
+    })
+    .join(", ");
+
+  return `${mainLabel}; also ${extras}`;
+}
