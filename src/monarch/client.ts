@@ -12,7 +12,7 @@ import {
   type MonarchTransaction,
   type MonarchUserProfile,
   type UpdateTransactionParams,
-} from "./types.js";
+} from "./types.ts";
 
 const MONARCH_BASE_URL = "https://api.monarch.com";
 const DEFAULT_TAG_COLOR = "#4A90D9";

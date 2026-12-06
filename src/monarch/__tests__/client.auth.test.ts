@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createMonarchClient } from "../client.js";
+import { createMonarchClient } from "../client.ts";
 import {
   MonarchApiError,
   MonarchAuthError,
   MonarchSessionExpiredError,
-} from "../types.js";
+} from "../types.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

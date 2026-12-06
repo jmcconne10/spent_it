@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prove:monarch": "node scripts/prove-monarch.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
