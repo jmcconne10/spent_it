@@ -51,6 +51,13 @@ export interface GetTransactionsParams {
   pageSize?: number;
 }
 
+export interface UpdateTransactionParams {
+  categoryId?: string | null;
+  notes?: string;
+  needsReview?: boolean;
+  tagIds?: string[];
+}
+
 export class MonarchAuthError extends Error {
   readonly statusCode?: number;
 
@@ -85,4 +92,9 @@ export interface MonarchClient {
   getTags(): Promise<MonarchTag[]>;
   createTag(name: string, color?: string): Promise<MonarchTag>;
   getTransactions(params: GetTransactionsParams): Promise<MonarchTransaction[]>;
+  getTransaction(id: string): Promise<MonarchTransaction | null>;
+  updateTransaction(
+    id: string,
+    updates: UpdateTransactionParams
+  ): Promise<MonarchTransaction>;
 }

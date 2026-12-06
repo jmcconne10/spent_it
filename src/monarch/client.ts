@@ -11,6 +11,7 @@ import {
   type MonarchTag,
   type MonarchTransaction,
   type MonarchUserProfile,
+  type UpdateTransactionParams,
 } from "./types.js";
 
 const MONARCH_BASE_URL = "https://api.monarch.com";
@@ -95,6 +96,96 @@ const GET_TRANSACTIONS_QUERY = `
           name
           color
         }
+      }
+    }
+  }
+`;
+
+const GET_TRANSACTION_QUERY = `
+  query GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
+    getTransaction(id: $id, redirectPosted: $redirectPosted) {
+      id
+      amount
+      pending
+      date
+      notes
+      needsReview
+      merchant {
+        id
+        name
+      }
+      category {
+        id
+        name
+      }
+      tags {
+        id
+        name
+        color
+      }
+    }
+  }
+`;
+
+const UPDATE_TRANSACTION_MUTATION = `
+  mutation Web_TransactionDrawerUpdateTransaction(
+    $input: UpdateTransactionMutationInput!
+  ) {
+    updateTransaction(input: $input) {
+      transaction {
+        id
+        amount
+        pending
+        date
+        notes
+        needsReview
+        merchant {
+          id
+          name
+        }
+        category {
+          id
+          name
+        }
+        tags {
+          id
+          name
+          color
+        }
+      }
+      errors {
+        message
+      }
+    }
+  }
+`;
+
+const SET_TRANSACTION_TAGS_MUTATION = `
+  mutation Web_SetTransactionTags($input: SetTransactionTagsInput!) {
+    setTransactionTags(input: $input) {
+      transaction {
+        id
+        amount
+        pending
+        date
+        notes
+        needsReview
+        merchant {
+          id
+          name
+        }
+        category {
+          id
+          name
+        }
+        tags {
+          id
+          name
+          color
+        }
+      }
+      errors {
+        message
       }
     }
   }
@@ -341,6 +432,97 @@ export function createMonarchClient(
       }
 
       return results;
+    },
+
+    async getTransaction(id: string): Promise<MonarchTransaction | null> {
+      const data = await graphql<{
+        getTransaction: RawMonarchTransaction | null;
+      }>("GetTransactionDrawer", GET_TRANSACTION_QUERY, {
+        id,
+        redirectPosted: true,
+      });
+
+      if (!data.getTransaction) {
+        return null;
+      }
+
+      return normalizeTransaction(data.getTransaction);
+    },
+
+    async updateTransaction(
+      id: string,
+      updates: UpdateTransactionParams
+    ): Promise<MonarchTransaction> {
+      let latest: MonarchTransaction | null = null;
+
+      const fieldInput: Record<string, unknown> = { id };
+      let hasFieldUpdate = false;
+      if (updates.categoryId !== undefined) {
+        fieldInput.category = updates.categoryId;
+        hasFieldUpdate = true;
+      }
+      if (updates.notes !== undefined) {
+        fieldInput.notes = updates.notes;
+        hasFieldUpdate = true;
+      }
+      if (updates.needsReview !== undefined) {
+        fieldInput.needsReview = updates.needsReview;
+        hasFieldUpdate = true;
+      }
+
+      if (hasFieldUpdate) {
+        const data = await graphql<{
+          updateTransaction: {
+            transaction: RawMonarchTransaction | null;
+            errors?: { message?: string } | Array<{ message?: string }> | null;
+          };
+        }>(
+          "Web_TransactionDrawerUpdateTransaction",
+          UPDATE_TRANSACTION_MUTATION,
+          { input: fieldInput }
+        );
+
+        const errorMessage = extractMutationError(
+          data.updateTransaction.errors
+        );
+        if (errorMessage || !data.updateTransaction.transaction) {
+          throw new MonarchApiError(
+            errorMessage ?? "Monarch failed to update transaction"
+          );
+        }
+        latest = normalizeTransaction(data.updateTransaction.transaction);
+      }
+
+      if (updates.tagIds !== undefined) {
+        const data = await graphql<{
+          setTransactionTags: {
+            transaction: RawMonarchTransaction | null;
+            errors?: { message?: string } | Array<{ message?: string }> | null;
+          };
+        }>("Web_SetTransactionTags", SET_TRANSACTION_TAGS_MUTATION, {
+          input: { transactionId: id, tagIds: updates.tagIds },
+        });
+
+        const errorMessage = extractMutationError(
+          data.setTransactionTags.errors
+        );
+        if (errorMessage || !data.setTransactionTags.transaction) {
+          throw new MonarchApiError(
+            errorMessage ?? "Monarch failed to update transaction tags"
+          );
+        }
+        latest = normalizeTransaction(data.setTransactionTags.transaction);
+      }
+
+      if (!latest) {
+        const current = await this.getTransaction(id);
+        if (!current) {
+          throw new MonarchApiError(`Monarch transaction not found: ${id}`);
+        }
+        return current;
+      }
+
+      return latest;
     },
   };
 }

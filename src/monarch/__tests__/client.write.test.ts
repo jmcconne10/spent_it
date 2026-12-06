@@ -1,0 +1,278 @@
+import { describe, expect, it } from "vitest";
+import { createMonarchClient } from "../client.js";
+import { MonarchApiError } from "../types.js";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("MonarchClient write & single-transaction operations", () => {
+  it("fetches a single transaction by ID for pre-claim verification", async () => {
+    let sentVariables: Record<string, unknown> | undefined;
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as {
+        variables?: Record<string, unknown>;
+      };
+      sentVariables = body.variables;
+      return jsonResponse({
+        data: {
+          getTransaction: {
+            id: "txn-42",
+            date: "2026-12-05",
+            amount: -48.19,
+            pending: false,
+            notes: "Old note",
+            needsReview: false,
+            merchant: { id: "m-1", name: "WALMART" },
+            category: { id: "cat-1", name: "Groceries" },
+            tags: [{ id: "tag-2", name: "Joe's note", color: "#50B83C" }],
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const txn = await client.getTransaction("txn-42");
+
+    expect(sentVariables).toEqual({ id: "txn-42", redirectPosted: true });
+    expect(txn).toEqual({
+      id: "txn-42",
+      date: "2026-12-05",
+      amount: -48.19,
+      pending: false,
+      merchantName: "WALMART",
+      categoryId: "cat-1",
+      notes: "Old note",
+      tags: [{ id: "tag-2", name: "Joe's note", color: "#50B83C" }],
+      needsReview: false,
+    });
+  });
+
+  it("returns null when getTransaction finds no transaction", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      jsonResponse({ data: { getTransaction: null } });
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    expect(await client.getTransaction("missing-id")).toBeNull();
+  });
+
+  it("updates category, notes, needsReview, and tags in one call", async () => {
+    const operations: Array<{
+      operationName: string;
+      variables: Record<string, unknown>;
+    }> = [];
+
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as {
+        operationName: string;
+        variables: Record<string, unknown>;
+      };
+      operations.push({
+        operationName: body.operationName,
+        variables: body.variables,
+      });
+
+      if (body.operationName === "Web_TransactionDrawerUpdateTransaction") {
+        return jsonResponse({
+          data: {
+            updateTransaction: {
+              transaction: {
+                id: "txn-42",
+                date: "2026-12-05",
+                amount: -52.47,
+                pending: false,
+                notes: "Existing memo\nSporting equipment for the kids",
+                needsReview: true,
+                merchant: { id: "m-1", name: "WALMART" },
+                category: { id: "cat-9", name: "Sporting Goods" },
+                tags: [],
+              },
+              errors: null,
+            },
+          },
+        });
+      }
+
+      return jsonResponse({
+        data: {
+          setTransactionTags: {
+            transaction: {
+              id: "txn-42",
+              date: "2026-12-05",
+              amount: -52.47,
+              pending: false,
+              notes: "Existing memo\nSporting equipment for the kids",
+              needsReview: true,
+              merchant: { id: "m-1", name: "WALMART" },
+              category: { id: "cat-9", name: "Sporting Goods" },
+              tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
+            },
+            errors: null,
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const updated = await client.updateTransaction("txn-42", {
+      categoryId: "cat-9",
+      notes: "Existing memo\nSporting equipment for the kids",
+      needsReview: true,
+      tagIds: ["tag-1"],
+    });
+
+    expect(operations).toEqual([
+      {
+        operationName: "Web_TransactionDrawerUpdateTransaction",
+        variables: {
+          input: {
+            id: "txn-42",
+            category: "cat-9",
+            notes: "Existing memo\nSporting equipment for the kids",
+            needsReview: true,
+          },
+        },
+      },
+      {
+        operationName: "Web_SetTransactionTags",
+        variables: {
+          input: {
+            transactionId: "txn-42",
+            tagIds: ["tag-1"],
+          },
+        },
+      },
+    ]);
+
+    expect(updated).toEqual({
+      id: "txn-42",
+      date: "2026-12-05",
+      amount: -52.47,
+      pending: false,
+      merchantName: "WALMART",
+      categoryId: "cat-9",
+      notes: "Existing memo\nSporting equipment for the kids",
+      tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
+      needsReview: true,
+    });
+  });
+
+  it("sends only field update mutation when tagIds is omitted (e.g. clearing needsReview)", async () => {
+    const operations: string[] = [];
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as {
+        operationName: string;
+        variables: Record<string, unknown>;
+      };
+      operations.push(body.operationName);
+      return jsonResponse({
+        data: {
+          updateTransaction: {
+            transaction: {
+              id: "txn-42",
+              date: "2026-12-05",
+              amount: -52.47,
+              pending: false,
+              notes: "Sporting equipment",
+              needsReview: false,
+              merchant: { id: "m-1", name: "WALMART" },
+              category: { id: "cat-9", name: "Sporting Goods" },
+              tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
+            },
+            errors: null,
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const updated = await client.updateTransaction("txn-42", {
+      needsReview: false,
+    });
+
+    expect(operations).toEqual(["Web_TransactionDrawerUpdateTransaction"]);
+    expect(updated.needsReview).toBe(false);
+  });
+
+  it("sends only setTransactionTags when only tagIds is provided", async () => {
+    const operations: string[] = [];
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as { operationName: string };
+      operations.push(body.operationName);
+      return jsonResponse({
+        data: {
+          setTransactionTags: {
+            transaction: {
+              id: "txn-42",
+              date: "2026-12-05",
+              amount: -52.47,
+              pending: false,
+              notes: "",
+              needsReview: false,
+              merchant: { id: "m-1", name: "WALMART" },
+              category: { id: "cat-1", name: "Groceries" },
+              tags: [],
+            },
+            errors: null,
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const updated = await client.updateTransaction("txn-42", { tagIds: [] });
+
+    expect(operations).toEqual(["Web_SetTransactionTags"]);
+    expect(updated.tags).toEqual([]);
+  });
+
+  it("throws MonarchApiError when updateTransaction returns mutation errors", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      jsonResponse({
+        data: {
+          updateTransaction: {
+            transaction: null,
+            errors: { message: "Category does not exist" },
+          },
+        },
+      });
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    await expect(
+      client.updateTransaction("txn-42", { categoryId: "bad-cat" })
+    ).rejects.toThrow(MonarchApiError);
+  });
+});
