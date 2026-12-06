@@ -1,0 +1,16 @@
+{
+  "voice-mode": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "rm -f .voice-mode-on && echo '{}'"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./hooks/speak.py"
+      }
+    ]
+  }
+}

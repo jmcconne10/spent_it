@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+
+# Expo & React Native
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+*.orig.*
+
+# TypeScript & Tests
+*.tsbuildinfo
+coverage/
+
+# iOS / Xcode / Swift
+ios/Pods/
+ios/build/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+.build/
+.swiftpm/
+
+# Signing & Secrets
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+.env
+.env.local
+.env.*.local
+GoogleService-Info.plist
+
+# Local data / logs
+*.db
+*.sqlite
+*.sqlite3
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS & Local Agent State
+.DS_Store
+.agents/.voice-mode-on
