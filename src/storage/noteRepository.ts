@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import type { ParsedPurchasePart, ParserEngine } from "../parser/types.ts";
 import type {
   CreateRawNoteParams,
@@ -59,7 +58,16 @@ interface NoteRow {
   updated_at: string;
 }
 
-export function createNoteRepository(sql: SqlExecutor): NoteRepository {
+export interface NoteRepositoryOptions {
+  generateId?: () => string;
+}
+
+export function createNoteRepository(
+  sql: SqlExecutor,
+  options: NoteRepositoryOptions = {}
+): NoteRepository {
+  const generateId = options.generateId ?? defaultGenerateId;
+
   return {
     async init(): Promise<void> {
       await sql.exec(SCHEMA_SQL);
@@ -67,7 +75,7 @@ export function createNoteRepository(sql: SqlExecutor): NoteRepository {
 
     async createRawNote(params: CreateRawNoteParams): Promise<PurchaseNote> {
       const note: PurchaseNote = {
-        id: params.id ?? crypto.randomUUID(),
+        id: params.id ?? generateId(),
         rawText: params.rawText,
         capturedAt: params.capturedAt,
         status: "raw_pending_parse",
@@ -200,6 +208,17 @@ function computeRecentCutoffDate(todayIsoDate: string): string {
   const fourteenDaysAgo = fourteenDaysAgoDate.toISOString().slice(0, 10);
 
   return fourteenDaysAgo < firstOfMonth ? fourteenDaysAgo : firstOfMonth;
+}
+
+function defaultGenerateId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
 function rowToNote(row: NoteRow): PurchaseNote {

@@ -76,7 +76,9 @@ async function initAppRuntime(): Promise<AppRuntime> {
   };
 
   const db = await SQLite.openDatabaseAsync("spent_it.db");
-  const repo = createNoteRepository(createExpoSqliteExecutor(db));
+  const repo = createNoteRepository(createExpoSqliteExecutor(db), {
+    generateId: () => Crypto.randomUUID(),
+  });
   await repo.init();
 
   const guideFile = new File(Paths.document, "base-category-guide.md");
