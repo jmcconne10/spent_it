@@ -44,11 +44,16 @@ export function normalizeMerchantName(
 ): string {
   let text = raw.toLowerCase().trim();
 
-  // Strip common payment processor prefixes (e.g., "SQ *COFFEE", "TST* PIZZA", "PAYPAL *SHOP")
-  text = text.replace(/^(sq|tst|sp|paypal|venmo)\s*\*\s*/i, "");
+  // Strip common payment processor / card-statement prefixes
+  // (e.g., "SQ *COFFEE", "TST* PIZZA", "PAYPAL *SHOP", "TM *TICKETMASTER", "DD *DOORDASH")
+  text = text.replace(
+    /^(sq|tst|sp|pp|paypal|venmo|tm|dd|in|fsp|wpy|bt|cke|apl|ic|py)\s*\*\s*/i,
+    ""
+  );
 
-  // Strip Amazon/order suffix tokens after asterisk (e.g., "AMZN MKTP US*1A2B" -> "amzn mktp us")
-  text = text.replace(/\*[a-z0-9-]+$/i, "");
+  // Strip trailing order/reference suffixes after asterisk ONLY when the suffix contains a digit
+  // (e.g., "AMZN MKTP US*1A2B" -> "amzn mktp us"), preserving merchant words like "XYZ *STARBUCKS"
+  text = text.replace(/\*[a-z0-9-]*\d[a-z0-9-]*$/i, "");
 
   // Strip store numbers like "#1234", "T-0891", "NO 45"
   text = text.replace(/#\s*\d+/g, " ");
@@ -85,7 +90,7 @@ export function merchantSimilarity(
   if (a === b) {
     return 1;
   }
-  if (a.includes(b) || b.includes(a)) {
+  if (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a))) {
     return 0.9;
   }
 

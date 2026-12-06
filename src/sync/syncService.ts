@@ -1,3 +1,4 @@
+import { merchantSimilarity } from "../matcher/aliases.ts";
 import {
   hasPersonNoteTag,
   isPastMatchWindow,
@@ -237,6 +238,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             startDate,
             endDate,
           });
+          log(
+            `Matching ${pendingMatch.length} note(s) against ${transactions.length} Monarch txn(s) (${startDate}..${endDate}).`
+          );
 
           let personTagId: string | null = null;
           const claimedIds = new Set<string>();
@@ -259,6 +263,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             );
 
             if (match.status === "no_match") {
+              const hint = describeClosestUnmatched(note, availableTxns);
+              log(
+                `No match yet for "${note.store}" (${note.approximateAmount !== null ? `~$${note.approximateAmount}` : "no amount"})${hint ? ` — ${hint}` : "."}`
+              );
               if (!dryRun && isPastMatchWindow(anchorDate, now)) {
                 await repo.save({
                   ...note,
@@ -293,6 +301,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             // Re-fetch right before claiming to prevent two-phone races (Q7).
             const fresh = await monarch.getTransaction(candidate.id);
             if (!fresh || fresh.pending || hasPersonNoteTag(fresh)) {
+              log(
+                `Skipped "${candidate.merchantName}" on re-fetch (pending=${fresh?.pending}, tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}).`,
+                "warn"
+              );
               continue;
             }
 
@@ -308,6 +320,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               isTie ? true : undefined
             );
             claimedIds.add(fresh.id);
+            log(
+              `${isTie ? "Tie-matched" : "Matched"} "${note.store}" -> "${fresh.merchantName}" ($${Math.abs(fresh.amount).toFixed(2)}, ${fresh.date}).`
+            );
 
             if (isTie) {
               tieCount++;
@@ -517,4 +532,48 @@ function computeFetchDateBounds(notes: PurchaseNote[]): {
     .slice(0, 10);
 
   return { startDate, endDate };
+}
+
+function describeClosestUnmatched(
+  note: PurchaseNote,
+  transactions: MonarchTransaction[]
+): string | null {
+  if (!note.store || transactions.length === 0) {
+    return null;
+  }
+
+  let best: {
+    txn: MonarchTransaction;
+    storeScore: number;
+    amountDiff: number | null;
+  } | null = null;
+
+  for (const txn of transactions) {
+    const storeScore = merchantSimilarity(note.store, txn.merchantName);
+    const amountDiff =
+      note.approximateAmount !== null
+        ? Math.abs(Math.abs(txn.amount) - note.approximateAmount)
+        : null;
+    const isCloser =
+      !best ||
+      storeScore > best.storeScore ||
+      (storeScore === best.storeScore &&
+        amountDiff !== null &&
+        (best.amountDiff === null || amountDiff < best.amountDiff));
+    if (isCloser) {
+      best = { txn, storeScore, amountDiff };
+    }
+  }
+
+  if (!best) {
+    return null;
+  }
+
+  const reasons: string[] = [];
+  if (best.txn.pending) reasons.push("pending");
+  if (best.txn.amount >= 0) reasons.push("not expense");
+  if (hasPersonNoteTag(best.txn)) reasons.push("already tagged");
+  reasons.push(`storeScore=${best.storeScore.toFixed(2)}`);
+
+  return `closest "${best.txn.merchantName}" ($${Math.abs(best.txn.amount).toFixed(2)}, ${best.txn.date}, ${reasons.join(", ")})`;
 }

@@ -192,4 +192,97 @@ describe("matchNote", () => {
     expect(isPastMatchWindow("2026-12-05", "2026-12-15")).toBe(false);
     expect(isPastMatchWindow("2026-12-05", "2026-12-16")).toBe(true);
   });
+
+  it("matches processor/gateway prefix patterns like TM *TICKETMASTER and unknown PREFIX *MERCHANT", () => {
+    const tmResult = matchNote(
+      {
+        store: "Ticketmaster",
+        approximateAmount: 336,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "txn-tm",
+          merchantName: "TM *TICKETMASTER",
+          amount: -336.0,
+          date: "2026-12-05",
+        }),
+      ]
+    );
+    expect(tmResult.status).toBe("matched");
+    if (tmResult.status === "matched") {
+      expect(tmResult.transaction.id).toBe("txn-tm");
+    }
+
+    const unknownPrefixResult = matchNote(
+      {
+        store: "Starbucks",
+        approximateAmount: 8,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "txn-sbux",
+          merchantName: "XYZ *STARBUCKS",
+          amount: -7.85,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+    expect(unknownPrefixResult.status).toBe("matched");
+  });
+
+  it("matches a partially abbreviated vendor name when the amount is nearly exact, while rejecting unrelated vendors", () => {
+    const partialMatch = matchNote(
+      {
+        store: "Ticketmaster",
+        approximateAmount: 336,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "txn-abbrev",
+          merchantName: "TICKETMSTR LIVE EVENTS",
+          amount: -336.0,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+    expect(partialMatch.status).toBe("matched");
+
+    // Same abbreviated merchant should not match if amount is well off (within 25% but not near-exact)
+    const partialFarAmount = matchNote(
+      {
+        store: "Ticketmaster",
+        approximateAmount: 336,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "txn-abbrev-far",
+          merchantName: "TICKETMSTR LIVE EVENTS",
+          amount: -380.0,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+    expect(partialFarAmount).toEqual({ status: "no_match" });
+
+    const unrelatedSameAmount = matchNote(
+      {
+        store: "Ticketmaster",
+        approximateAmount: 336,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "txn-unrelated",
+          merchantName: "COSTCO WHOLESALE",
+          amount: -336.0,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+    expect(unrelatedSameAmount).toEqual({ status: "no_match" });
+  });
 });

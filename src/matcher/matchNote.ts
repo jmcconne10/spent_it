@@ -5,6 +5,7 @@ export const MATCH_WINDOW_DAYS_BACK = 7;
 export const MATCH_WINDOW_DAYS_FORWARD = 10;
 
 const MIN_MERCHANT_SIMILARITY = 0.55;
+const MIN_MERCHANT_SIMILARITY_NEAR_EXACT_AMOUNT = 0.4;
 const TIE_SCORE_MARGIN = 0.08;
 const PERSON_NOTE_TAG_PATTERN = /^.+'s note$/i;
 
@@ -62,7 +63,13 @@ export function matchNote(
     }
 
     const storeScore = merchantSimilarity(note.store, txn.merchantName, aliases);
-    if (storeScore < MIN_MERCHANT_SIMILARITY) {
+    const isNearExactAmount =
+      note.approximateAmount !== null &&
+      isAmountNearExact(note.approximateAmount, txn.amount);
+    const minStoreScore = isNearExactAmount
+      ? MIN_MERCHANT_SIMILARITY_NEAR_EXACT_AMOUNT
+      : MIN_MERCHANT_SIMILARITY;
+    if (storeScore < minStoreScore) {
       continue;
     }
 
@@ -112,6 +119,13 @@ export function matchNote(
   }
 
   return { status: "matched", transaction: top.txn, score: top.score };
+}
+
+function isAmountNearExact(spokenAmount: number, txnAmount: number): boolean {
+  const actual = Math.abs(txnAmount);
+  const diff = Math.abs(actual - spokenAmount);
+  const nearExactTolerance = Math.max(spokenAmount * 0.03, 2);
+  return diff <= nearExactTolerance;
 }
 
 function scoreAmount(spokenAmount: number, txnAmount: number): number | null {

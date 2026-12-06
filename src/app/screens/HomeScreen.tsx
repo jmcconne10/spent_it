@@ -206,7 +206,11 @@ function statusBadge(status: NoteStatus): {
     case "raw_pending_parse":
       return { label: "Parsing…", bg: colors.warningBg, fg: colors.warning };
     case "parsed_pending_match":
-      return { label: "Pending", bg: colors.warningBg, fg: colors.warning };
+      return {
+        label: "Waiting for match",
+        bg: colors.warningBg,
+        fg: colors.warning,
+      };
   }
 }
 
