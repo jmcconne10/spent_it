@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { createMonarchClient } from "../src/monarch/client.ts";
+import { generateTotp } from "../src/monarch/totp.ts";
 
 interface CliOptions {
   help: boolean;
@@ -62,6 +63,7 @@ Environment variables (optional — interactive prompts are used if omitted):
   MONARCH_TOKEN             Reuse an existing session token (skips login)
   MONARCH_EMAIL             Monarch account email
   MONARCH_PASSWORD          Monarch account password
+  MONARCH_MFA_SECRET        Base32 TOTP seed (auto-generates 6-digit MFA code)
   MONARCH_DEVICE_UUID       Stable Device-UUID header (generated if omitted)
 `);
 }
@@ -144,24 +146,35 @@ async function main(): Promise<void> {
       process.env.MONARCH_PASSWORD ||
       (await promptSecret("Monarch password: "));
 
+    const mfaSecretEnv = process.env.MONARCH_MFA_SECRET?.trim();
     console.log("Logging in to https://api.monarch.com/auth/login/ ...");
-    let loginResult = await client.login({ email, password });
+    let loginResult = await client.login({
+      email,
+      password,
+      ...(mfaSecretEnv ? { mfaCode: generateTotp(mfaSecretEnv) } : {}),
+    });
 
     if (loginResult.status === "mfa_required") {
       console.log(`Monarch requested MFA (${loginResult.method}).`);
-      const promptLabel =
-        loginResult.method === "email_otp"
-          ? "Monarch emailed a verification code. Enter code: "
-          : "Enter 6-digit MFA / device verification code: ";
-      const code = await promptLine(promptLabel);
-      console.log("Submitting verification code...");
-      loginResult = await client.login({
-        email,
-        password,
-        ...(loginResult.method === "email_otp"
-          ? { emailOtp: code }
-          : { mfaCode: code }),
-      });
+      if (loginResult.method === "email_otp") {
+        const code = await promptLine(
+          "Monarch emailed a verification code. Enter code: "
+        );
+        console.log("Submitting email verification code...");
+        loginResult = await client.login({ email, password, emailOtp: code });
+      } else {
+        const rawEntry = (
+          await promptSecret(
+            "Enter 6-digit MFA code OR paste your Base32 TOTP seed (masked): "
+          )
+        ).trim();
+        const compact = rawEntry.replace(/\s+/g, "");
+        const mfaCode = /^\d{6}$/.test(compact)
+          ? compact
+          : generateTotp(compact);
+        console.log("Submitting 6-digit TOTP code...");
+        loginResult = await client.login({ email, password, mfaCode });
+      }
     }
 
     if (loginResult.status !== "authenticated") {
