@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import type { MonarchTransaction } from "../../monarch/types.ts";
+import { isPastMatchWindow, matchNote } from "../matchNote.ts";
+
+function makeTxn(
+  overrides: Partial<MonarchTransaction> = {}
+): MonarchTransaction {
+  return {
+    id: "txn-1",
+    date: "2026-12-06",
+    amount: -52.47,
+    pending: false,
+    merchantName: "WM SUPERCENTER #1234",
+    categoryId: "cat-uncat",
+    notes: "",
+    tags: [],
+    needsReview: false,
+    ...overrides,
+  };
+}
+
+describe("matchNote", () => {
+  it("matches bank merchant abbreviations via starter aliases and approximate amount", () => {
+    const result = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 50,
+        anchorDate: "2026-12-05",
+      },
+      [
+        makeTxn({
+          id: "txn-walmart",
+          merchantName: "WM SUPERCENTER #4321",
+          amount: -53.8,
+          date: "2026-12-06",
+        }),
+        makeTxn({
+          id: "txn-target",
+          merchantName: "TARGET T-0891",
+          amount: -50.0,
+          date: "2026-12-05",
+        }),
+      ]
+    );
+
+    expect(result.status).toBe("matched");
+    if (result.status === "matched") {
+      expect(result.transaction.id).toBe("txn-walmart");
+    }
+  });
+
+  it("ignores pending transactions, positive credits/refunds/income, and transactions already tagged with a person note tag", () => {
+    const result = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 50,
+        anchorDate: "2026-12-05",
+      },
+      [
+        makeTxn({ id: "pending", pending: true, amount: -50 }),
+        makeTxn({ id: "refund", pending: false, amount: 50 }),
+        makeTxn({
+          id: "claimed-by-joe",
+          pending: false,
+          amount: -50,
+          tags: [{ id: "t1", name: "Joe's note", color: null }],
+        }),
+        makeTxn({
+          id: "claimed-by-robin",
+          pending: false,
+          amount: -50,
+          tags: [{ id: "t2", name: "Robin's note", color: null }],
+        }),
+      ]
+    );
+
+    expect(result).toEqual({ status: "no_match" });
+  });
+
+  it("enforces the 7-days-back and 10-days-forward window inclusively around anchorDate", () => {
+    const tooEarly = makeTxn({ id: "day-minus-8", date: "2026-11-27" });
+    const earliestValid = makeTxn({ id: "day-minus-7", date: "2026-11-28" });
+    const latestValid = makeTxn({ id: "day-plus-10", date: "2026-12-15" });
+    const tooLate = makeTxn({ id: "day-plus-11", date: "2026-12-16" });
+
+    expect(
+      matchNote(
+        { store: "Walmart", approximateAmount: 50, anchorDate: "2026-12-05" },
+        [tooEarly, tooLate]
+      )
+    ).toEqual({ status: "no_match" });
+
+    const backEdge = matchNote(
+      { store: "Walmart", approximateAmount: 50, anchorDate: "2026-12-05" },
+      [earliestValid]
+    );
+    expect(backEdge.status).toBe("matched");
+
+    const forwardEdge = matchNote(
+      { store: "Walmart", approximateAmount: 50, anchorDate: "2026-12-05" },
+      [latestValid]
+    );
+    expect(forwardEdge.status).toBe("matched");
+  });
+
+  it("enforces ±25% or ±$10 amount tolerance (whichever is larger) and prefers the closer amount", () => {
+    // For $20 spoken: tolerance is max($5, $10) = $10 -> $29.50 passes, $31 fails
+    const smallAmountPass = matchNote(
+      { store: "Walmart", approximateAmount: 20, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "within-10", amount: -29.5 })]
+    );
+    expect(smallAmountPass.status).toBe("matched");
+
+    const smallAmountFail = matchNote(
+      { store: "Walmart", approximateAmount: 20, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "over-10", amount: -31.0 })]
+    );
+    expect(smallAmountFail.status).toBe("no_match");
+
+    // For $100 spoken: tolerance is max($25, $10) = $25 -> $124 passes, $126 fails
+    const largeAmountPass = matchNote(
+      { store: "Walmart", approximateAmount: 100, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "within-25pct", amount: -124.0 })]
+    );
+    expect(largeAmountPass.status).toBe("matched");
+
+    const largeAmountFail = matchNote(
+      { store: "Walmart", approximateAmount: 100, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "over-25pct", amount: -126.0 })]
+    );
+    expect(largeAmountFail.status).toBe("no_match");
+  });
+
+  it("matches confidently when amount is omitted and only one store charge exists, or flags a tie when multiple exist", () => {
+    const single = matchNote(
+      { store: "Target", approximateAmount: null, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "t-1", merchantName: "TARGET T-1234", amount: -34.12 })]
+    );
+    expect(single.status).toBe("matched");
+
+    const multiple = matchNote(
+      { store: "Target", approximateAmount: null, anchorDate: "2026-12-05" },
+      [
+        makeTxn({
+          id: "t-1",
+          merchantName: "TARGET T-1234",
+          amount: -34.12,
+          date: "2026-12-05",
+        }),
+        makeTxn({
+          id: "t-2",
+          merchantName: "TARGET T-1234",
+          amount: -19.5,
+          date: "2026-12-07",
+        }),
+      ]
+    );
+    expect(multiple.status).toBe("tie");
+    if (multiple.status === "tie") {
+      expect(multiple.bestGuess.id).toBe("t-1");
+      expect(multiple.candidates.map((c) => c.id)).toEqual(["t-1", "t-2"]);
+    }
+  });
+
+  it("flags a tie when two candidates at the same store have nearly identical scores", () => {
+    const result = matchNote(
+      { store: "Amazon", approximateAmount: 50, anchorDate: "2026-12-05" },
+      [
+        makeTxn({
+          id: "amz-1",
+          merchantName: "AMZN MKTP US*1A2B",
+          amount: -49.5,
+          date: "2026-12-06",
+        }),
+        makeTxn({
+          id: "amz-2",
+          merchantName: "AMAZON.COM*9Z8Y",
+          amount: -50.8,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+
+    expect(result.status).toBe("tie");
+    if (result.status === "tie") {
+      expect(result.bestGuess.id).toBe("amz-1");
+      expect(result.candidates).toHaveLength(2);
+    }
+  });
+
+  it("checks whether a note has exceeded the 10-day match window for Never matched", () => {
+    expect(isPastMatchWindow("2026-12-05", "2026-12-15")).toBe(false);
+    expect(isPastMatchWindow("2026-12-05", "2026-12-16")).toBe(true);
+  });
+});
