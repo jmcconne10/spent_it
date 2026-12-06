@@ -44,9 +44,6 @@ export function matchNote(
   const scored: Array<{ txn: MonarchTransaction; score: number }> = [];
 
   for (const txn of transactions) {
-    if (txn.pending) {
-      continue;
-    }
     if (txn.amount >= 0) {
       continue;
     }

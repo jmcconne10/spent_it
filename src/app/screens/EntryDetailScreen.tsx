@@ -82,7 +82,7 @@ export function EntryDetailScreen({
       .getTransactions({ startDate, endDate })
       .then((txns) => {
         if (!cancelled) {
-          setCandidateTxns(txns.filter((t) => !t.pending));
+          setCandidateTxns(txns);
         }
       })
       .catch((err) => {
@@ -304,8 +304,7 @@ export function EntryDetailScreen({
               <ActivityIndicator />
             ) : candidateTxns.length === 0 ? (
               <Text style={styles.emptyTxns}>
-                No posted transactions found in the 7-day back / 10-day forward
-                window.
+                No transactions found in the 7-day back / 10-day forward window.
               </Text>
             ) : (
               candidateTxns.map((txn) => {
@@ -342,6 +341,7 @@ export function EntryDetailScreen({
                     </View>
                     <Text style={styles.txnMeta}>
                       {txn.date}
+                      {txn.pending ? " • Pending" : ""}
                       {isLinked ? " • Currently linked" : ""}
                     </Text>
                   </Pressable>

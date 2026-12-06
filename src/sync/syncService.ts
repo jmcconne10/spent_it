@@ -300,9 +300,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
 
             // Re-fetch right before claiming to prevent two-phone races (Q7).
             const fresh = await monarch.getTransaction(candidate.id);
-            if (!fresh || fresh.pending || hasPersonNoteTag(fresh)) {
+            if (!fresh || hasPersonNoteTag(fresh)) {
               log(
-                `Skipped "${candidate.merchantName}" on re-fetch (pending=${fresh?.pending}, tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}).`,
+                `Skipped "${candidate.merchantName}" on re-fetch (tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}).`,
                 "warn"
               );
               continue;

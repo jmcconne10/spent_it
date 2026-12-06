@@ -37,8 +37,8 @@ The app is iPhone-only: no backend, no container. Where earlier notes differ, th
 10. **Base category guide in v1:** Bundle the initial base category guide markdown inside the app build **and** support viewing and importing a replacement markdown file in Settings (via iOS Files / Share Sheet), so categories can be tuned without pushing a new TestFlight build.
 
 ### Matching
-11. **Posted transactions only:** Ignore pending Monarch transactions; wait until a charge is posted before claiming and updating it.
-12. **Expense-only auto-matching:** Automatic matching considers posted **expense (outflow)** transactions only — ignoring income, transfers, credit card payments, and refunds automatically (manual selection can still link any transaction if needed).
+11. **Pending and posted transactions:** Match both pending and posted Monarch expense transactions immediately (requires Monarch's *"Allow edits to pending transactions"* preference enabled).
+12. **Expense-only auto-matching:** Automatic matching considers **expense (outflow)** transactions only — ignoring income, transfers, credit card payments, and refunds automatically (manual selection can still link any transaction if needed).
 13. **Omitted & approximate amounts:** Omitted spoken amounts are allowed (match on store name + date proximity; multiple candidates in the window count as a tie). Approximate spoken amounts use a tolerance of **±25% or ±$10** (whichever is larger), with closer amounts scoring higher.
 14. **Parsed purchase date anchor:** Anchor the 7-day-back / 10-day-forward match window and the 10-day `"Never matched"` timeout on the **parsed purchase date**, falling back to the capture timestamp when no date is spoken.
 15. **Bundled starter merchant aliases:** Ship a starter merchant alias table (e.g., `WM SUPERCENTER` → `Walmart`, `AMZN MKTP` → `Amazon`, `COSTCO WHSE` → `Costco`, `TARGET T-` → `Target`) alongside fuzzy matching; no in-app alias editor UI in v1.

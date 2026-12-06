@@ -49,15 +49,14 @@ describe("matchNote", () => {
     }
   });
 
-  it("ignores pending transactions, positive credits/refunds/income, and transactions already tagged with a person note tag", () => {
-    const result = matchNote(
+  it("ignores positive credits/refunds/income and transactions already tagged with a person note tag, while matching pending expense transactions", () => {
+    const ignored = matchNote(
       {
         store: "Walmart",
         approximateAmount: 50,
         anchorDate: "2026-12-05",
       },
       [
-        makeTxn({ id: "pending", pending: true, amount: -50 }),
         makeTxn({ id: "refund", pending: false, amount: 50 }),
         makeTxn({
           id: "claimed-by-joe",
@@ -74,7 +73,28 @@ describe("matchNote", () => {
       ]
     );
 
-    expect(result).toEqual({ status: "no_match" });
+    expect(ignored).toEqual({ status: "no_match" });
+
+    const pendingExpense = matchNote(
+      {
+        store: "Ticketmaster",
+        approximateAmount: 336,
+        anchorDate: "2026-12-06",
+      },
+      [
+        makeTxn({
+          id: "pending-tm",
+          merchantName: "Ticketmaster",
+          pending: true,
+          amount: -336,
+          date: "2026-12-05",
+        }),
+      ]
+    );
+    expect(pendingExpense.status).toBe("matched");
+    if (pendingExpense.status === "matched") {
+      expect(pendingExpense.transaction.id).toBe("pending-tm");
+    }
   });
 
   it("enforces the 7-days-back and 10-days-forward window inclusively around anchorDate", () => {
