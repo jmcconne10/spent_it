@@ -2,14 +2,20 @@ import {
   MonarchApiError,
   MonarchAuthError,
   MonarchSessionExpiredError,
+  type GetTransactionsParams,
   type LoginParams,
   type LoginResult,
+  type MonarchCategory,
   type MonarchClient,
   type MonarchClientOptions,
+  type MonarchTag,
+  type MonarchTransaction,
   type MonarchUserProfile,
 } from "./types.js";
 
 const MONARCH_BASE_URL = "https://api.monarch.com";
+const DEFAULT_TAG_COLOR = "#4A90D9";
+const DEFAULT_TRANSACTION_PAGE_SIZE = 200;
 
 const GET_ME_QUERY = `
   query GetMe {
@@ -20,6 +26,91 @@ const GET_ME_QUERY = `
     }
   }
 `;
+
+const GET_CATEGORIES_QUERY = `
+  query GetCategories {
+    categories {
+      id
+      name
+      group {
+        id
+        name
+        type
+      }
+    }
+  }
+`;
+
+const GET_TAGS_QUERY = `
+  query GetHouseholdTransactionTags {
+    householdTransactionTags {
+      id
+      name
+      color
+    }
+  }
+`;
+
+const CREATE_TAG_MUTATION = `
+  mutation Common_CreateTransactionTag($input: CreateTransactionTagInput!) {
+    createTransactionTag(input: $input) {
+      tag {
+        id
+        name
+        color
+      }
+      errors {
+        message
+      }
+    }
+  }
+`;
+
+const GET_TRANSACTIONS_QUERY = `
+  query GetTransactionsList(
+    $offset: Int
+    $limit: Int
+    $filters: TransactionFilterInput
+    $orderBy: TransactionOrdering
+  ) {
+    allTransactions(filters: $filters) {
+      totalCount
+      results(offset: $offset, limit: $limit) {
+        id
+        amount
+        pending
+        date
+        notes
+        needsReview
+        merchant {
+          id
+          name
+        }
+        category {
+          id
+          name
+        }
+        tags {
+          id
+          name
+          color
+        }
+      }
+    }
+  }
+`;
+
+interface RawMonarchTransaction {
+  id: string;
+  date: string;
+  amount: number;
+  pending: boolean;
+  notes?: string | null;
+  needsReview?: boolean | null;
+  merchant?: { id?: string; name?: string | null } | null;
+  category?: { id?: string; name?: string | null } | null;
+  tags?: Array<{ id: string; name: string; color?: string | null }> | null;
+}
 
 export function createMonarchClient(
   options: MonarchClientOptions
@@ -152,7 +243,140 @@ export function createMonarchClient(
         email: data.me.email,
       };
     },
+
+    async getCategories(): Promise<MonarchCategory[]> {
+      const data = await graphql<{
+        categories: Array<{
+          id: string;
+          name: string;
+          group?: { name?: string | null } | null;
+        }>;
+      }>("GetCategories", GET_CATEGORIES_QUERY);
+
+      return data.categories.map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        groupName: cat.group?.name ?? null,
+      }));
+    },
+
+    async getTags(): Promise<MonarchTag[]> {
+      const data = await graphql<{
+        householdTransactionTags: Array<{
+          id: string;
+          name: string;
+          color?: string | null;
+        }>;
+      }>("GetHouseholdTransactionTags", GET_TAGS_QUERY);
+
+      return data.householdTransactionTags.map((tag) => ({
+        id: tag.id,
+        name: tag.name,
+        color: tag.color ?? null,
+      }));
+    },
+
+    async createTag(
+      name: string,
+      color = DEFAULT_TAG_COLOR
+    ): Promise<MonarchTag> {
+      const data = await graphql<{
+        createTransactionTag: {
+          tag: { id: string; name: string; color?: string | null } | null;
+          errors?: { message?: string } | Array<{ message?: string }> | null;
+        };
+      }>("Common_CreateTransactionTag", CREATE_TAG_MUTATION, {
+        input: { name, color },
+      });
+
+      const errorMessage = extractMutationError(
+        data.createTransactionTag.errors
+      );
+      if (errorMessage || !data.createTransactionTag.tag) {
+        throw new MonarchApiError(
+          errorMessage ?? "Monarch failed to create transaction tag"
+        );
+      }
+
+      const created = data.createTransactionTag.tag;
+      return {
+        id: created.id,
+        name: created.name,
+        color: created.color ?? null,
+      };
+    },
+
+    async getTransactions(
+      params: GetTransactionsParams
+    ): Promise<MonarchTransaction[]> {
+      const pageSize = params.pageSize ?? DEFAULT_TRANSACTION_PAGE_SIZE;
+      const results: MonarchTransaction[] = [];
+      let offset = 0;
+
+      while (true) {
+        const data = await graphql<{
+          allTransactions: {
+            totalCount: number;
+            results: RawMonarchTransaction[];
+          } | null;
+        }>("GetTransactionsList", GET_TRANSACTIONS_QUERY, {
+          offset,
+          limit: pageSize,
+          orderBy: "date",
+          filters: {
+            startDate: params.startDate,
+            endDate: params.endDate,
+          },
+        });
+
+        const page = data.allTransactions?.results ?? [];
+        for (const raw of page) {
+          results.push(normalizeTransaction(raw));
+        }
+
+        if (page.length < pageSize) {
+          break;
+        }
+        offset += pageSize;
+      }
+
+      return results;
+    },
   };
+}
+
+function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
+  return {
+    id: raw.id,
+    date: raw.date,
+    amount: raw.amount,
+    pending: raw.pending,
+    merchantName: raw.merchant?.name ?? "",
+    categoryId: raw.category?.id ?? null,
+    notes: raw.notes ?? "",
+    tags: (raw.tags ?? []).map((tag) => ({
+      id: tag.id,
+      name: tag.name,
+      color: tag.color ?? null,
+    })),
+    needsReview: raw.needsReview ?? false,
+  };
+}
+
+function extractMutationError(
+  errors: { message?: string } | Array<{ message?: string }> | null | undefined
+): string | null {
+  if (!errors) {
+    return null;
+  }
+  if (Array.isArray(errors)) {
+    const joined = errors
+      .map((e) => e.message)
+      .filter(Boolean)
+      .join("; ");
+    return joined || null;
+  }
+  return errors.message ?? null;
 }
 
 function extractFirstName(

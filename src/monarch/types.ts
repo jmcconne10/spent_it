@@ -21,6 +21,36 @@ export interface MonarchUserProfile {
   email: string;
 }
 
+export interface MonarchCategory {
+  id: string;
+  name: string;
+  groupName: string | null;
+}
+
+export interface MonarchTag {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
+export interface MonarchTransaction {
+  id: string;
+  date: string;
+  amount: number;
+  pending: boolean;
+  merchantName: string;
+  categoryId: string | null;
+  notes: string;
+  tags: MonarchTag[];
+  needsReview: boolean;
+}
+
+export interface GetTransactionsParams {
+  startDate: string;
+  endDate: string;
+  pageSize?: number;
+}
+
 export class MonarchAuthError extends Error {
   readonly statusCode?: number;
 
@@ -51,4 +81,8 @@ export class MonarchApiError extends Error {
 export interface MonarchClient {
   login(params: LoginParams): Promise<LoginResult>;
   getMe(): Promise<MonarchUserProfile>;
+  getCategories(): Promise<MonarchCategory[]>;
+  getTags(): Promise<MonarchTag[]>;
+  createTag(name: string, color?: string): Promise<MonarchTag>;
+  getTransactions(params: GetTransactionsParams): Promise<MonarchTransaction[]>;
 }
