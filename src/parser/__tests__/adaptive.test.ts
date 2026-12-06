@@ -122,4 +122,24 @@ describe("createAdaptiveNoteParser", () => {
     const result = await adaptive.parse(SAMPLE_INPUT);
     expect(result.engine).toBe("gemini");
   });
+
+  it("falls back to Gemini if Apple Foundation Models reports available but fails at runtime", async () => {
+    const appleBridge: AppleFoundationModelsBridge = {
+      isAvailable: async () => true,
+      generatePurchaseJson: async () => {
+        throw new Error(
+          "FoundationModels.LanguageModelSession.GenerationError error -1"
+        );
+      },
+    };
+    const geminiParser = createGeminiNoteParser({
+      generateJson: async () => VALID_JSON,
+    });
+
+    const adaptive = createAdaptiveNoteParser({ appleBridge, geminiParser });
+    const result = await adaptive.parse(SAMPLE_INPUT);
+
+    expect(result.status).toBe("parsed");
+    expect(result.engine).toBe("gemini");
+  });
 });

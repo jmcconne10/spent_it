@@ -101,14 +101,13 @@ async function initAppRuntime(): Promise<AppRuntime> {
   const parser = createAdaptiveNoteParser({
     appleBridge: appleFoundationModelsBridge,
     geminiParser: createFirebaseGeminiNoteParser(),
+    onLog: appLog,
   });
 
-  // Warm up Firebase App Check early at startup when Gemini may be used.
+  // Always warm up Firebase App Check at startup so Gemini fallback is immediately ready.
   const activeEngine = await parser.getActiveEngine();
   appLog(`Active parser engine: ${activeEngine}`);
-  if (activeEngine === "gemini") {
-    void ensureFirebaseAppCheck();
-  }
+  void ensureFirebaseAppCheck();
 
   return {
     sessionStore,

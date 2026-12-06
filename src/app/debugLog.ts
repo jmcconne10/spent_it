@@ -22,12 +22,10 @@ export function appLog(
   }
 
   const line = `[SpentIt ${entry.timestamp}] ${message}`;
-  if (level === "error") {
-    console.error(line);
-  } else if (level === "warn") {
-    console.warn(line);
-  } else {
+  if (level === "info") {
     console.log(line);
+  } else {
+    console.warn(line);
   }
 }
 
