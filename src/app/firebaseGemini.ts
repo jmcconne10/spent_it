@@ -80,7 +80,7 @@ export function createFirebaseGeminiNoteParser(): NoteParser {
   return createGeminiNoteParser({
     generateJson: async (prompt: string): Promise<string> => {
       const appCheck = await ensureFirebaseAppCheck();
-      appLog("Calling Gemini (gemini-2.5-flash) via Firebase AI Logic...");
+      appLog("Calling Gemini (gemini-3.5-flash-lite) via Firebase AI Logic...");
       try {
         const app = getApp();
         const ai = getAI(app, {
@@ -88,7 +88,7 @@ export function createFirebaseGeminiNoteParser(): NoteParser {
           appCheck,
         });
         const model = getGenerativeModel(ai, {
-          model: "gemini-2.5-flash",
+          model: "gemini-3.5-flash-lite",
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: firebasePurchaseSchema,
