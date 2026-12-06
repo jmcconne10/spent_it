@@ -238,8 +238,11 @@ export function App() {
             monarch={monarch}
             onSaveEdits={async (updates) => {
               const sync = runtime.createSync(monarch);
-              await sync.editNote(selectedNote.id, updates);
+              const updated = await sync.editNote(selectedNote.id, updates);
               await reloadLocalState(runtime);
+              if (updated.status === "parsed_pending_match") {
+                void runFullSync(runtime, monarch);
+              }
             }}
             onConfirmTie={async () => {
               const sync = runtime.createSync(monarch);

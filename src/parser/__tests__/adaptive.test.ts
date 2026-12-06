@@ -142,4 +142,35 @@ describe("createAdaptiveNoteParser", () => {
     expect(result.status).toBe("parsed");
     expect(result.engine).toBe("gemini");
   });
+
+  it("falls back to Gemini as a second opinion when Apple returns needs_review for an unrecognized category", async () => {
+    const appleBridge: AppleFoundationModelsBridge = {
+      isAvailable: async () => true,
+      generatePurchaseJson: async () =>
+        JSON.stringify({
+          store: "Fanatics",
+          approximateAmount: 50,
+          purchasedAt: null,
+          parts: [
+            {
+              categoryName: "Shopping",
+              amount: 50,
+              description: "Christmas gifts",
+            },
+          ],
+          conciseNote: "Christmas gifts at Fanatics",
+        }),
+    };
+    const geminiParser = createGeminiNoteParser({
+      generateJson: async () => VALID_JSON,
+    });
+
+    const adaptive = createAdaptiveNoteParser({ appleBridge, geminiParser });
+    const result = await adaptive.parse(SAMPLE_INPUT);
+
+    expect(result.status).toBe("parsed");
+    expect(result.engine).toBe("gemini");
+    // Apple should remain the active engine for subsequent notes
+    expect(await adaptive.getActiveEngine()).toBe("apple");
+  });
 });

@@ -47,7 +47,27 @@ export function createAdaptiveNoteParser(
       const engine = await resolveEngine();
       if (engine === "apple" && appleParser) {
         try {
-          return await appleParser.parse(input);
+          const appleResult = await appleParser.parse(input);
+          if (appleResult.status === "parsed") {
+            return appleResult;
+          }
+          log(
+            `Apple parse needed review (${appleResult.reason}); trying Gemini second opinion.`,
+            "warn"
+          );
+          try {
+            return await options.geminiParser.parse(input);
+          } catch (geminiErr) {
+            const msg =
+              geminiErr instanceof Error
+                ? geminiErr.message
+                : String(geminiErr);
+            log(
+              `Gemini second opinion failed (${msg}); keeping Apple needs_review result.`,
+              "warn"
+            );
+            return appleResult;
+          }
         } catch (err) {
           if (err instanceof ParserTransientError) {
             appleFailedAtRuntime = true;
