@@ -1,8 +1,8 @@
 import AppIntents
 import Foundation
 
-/// Shared App Group container used by both the Siri App Intent and the Expo app.
-enum SpentItAppGroup {
+/// Shared App Group inbox used by the Siri App Intent and the Expo app.
+private enum IntentAppGroup {
   static let identifier = "group.com.joemcconnell.spentit"
   static let inboxFolderName = "pending_captures"
 
@@ -30,22 +30,23 @@ enum SpentItAppGroup {
   }
 }
 
-struct PendingCapturePayload: Codable {
+private struct IntentCapturePayload: Codable {
   let id: String
   let rawText: String
   let capturedAt: String
 }
 
-/// Siri App Intent: "Hey Siri, Spent It" / "Hey Siri, log it in Spent It".
+/// Siri App Intent: "Hey Siri, log it in Spent It" / "Hey Siri, log a purchase in Spent It".
 /// Saves raw spoken text immediately to the shared App Group inbox without
 /// opening the app or requiring Face ID, so Robin gets an instant "Saved."
 @available(iOS 16.0, *)
 struct LogPurchaseIntent: AppIntent {
-  static var title: LocalizedStringResource = "Log a Purchase"
-  static var description = IntentDescription(
+  static let title: LocalizedStringResource = "Log a Purchase"
+  static let description = IntentDescription(
     "Saves a spoken purchase note for Monarch Money without opening Spent It."
   )
-  static var openAppWhenRun: Bool = false
+  static let openAppWhenRun: Bool = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
   @Parameter(
     title: "Purchase Note",
@@ -63,13 +64,13 @@ struct LogPurchaseIntent: AppIntent {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
-    let payload = PendingCapturePayload(
+    let payload = IntentCapturePayload(
       id: id,
       rawText: trimmed,
       capturedAt: formatter.string(from: Date())
     )
 
-    let inboxURL = try SpentItAppGroup.inboxDirectoryURL()
+    let inboxURL = try IntentAppGroup.inboxDirectoryURL()
     let fileURL = inboxURL.appendingPathComponent("\(id).json")
     let data = try JSONEncoder().encode(payload)
     try data.write(to: fileURL, options: .atomic)
@@ -86,7 +87,8 @@ struct SpentItShortcuts: AppShortcutsProvider {
       phrases: [
         "Log a purchase in \(.applicationName)",
         "Log it in \(.applicationName)",
-        "\(.applicationName)"
+        "Record a purchase in \(.applicationName)",
+        "Add a note in \(.applicationName)"
       ],
       shortTitle: "Log Purchase",
       systemImageName: "cart.fill"

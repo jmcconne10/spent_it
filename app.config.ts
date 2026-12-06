@@ -33,6 +33,14 @@ const config: ExpoConfig = {
     },
   },
   plugins: [
+    [
+      "expo-build-properties",
+      {
+        ios: {
+          useFrameworks: "dynamic",
+        },
+      },
+    ],
     "expo-sqlite",
     "expo-secure-store",
     [
@@ -43,6 +51,7 @@ const config: ExpoConfig = {
       },
     ],
     "expo-background-task",
+    "./plugins/withSpentItAppIntents.cjs",
     ...(hasGoogleServices
       ? ["@react-native-firebase/app", "@react-native-firebase/app-check"]
       : []),

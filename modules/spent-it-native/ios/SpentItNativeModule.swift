@@ -1,6 +1,40 @@
 import ExpoModulesCore
 import Foundation
 
+private enum SpentItAppGroup {
+  static let identifier = "group.com.joemcconnell.spentit"
+  static let inboxFolderName = "pending_captures"
+
+  static func inboxDirectoryURL() throws -> URL {
+    guard
+      let containerURL = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: identifier
+      )
+    else {
+      throw NSError(
+        domain: "SpentItAppGroup",
+        code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "App Group container unavailable."]
+      )
+    }
+
+    let inboxURL = containerURL.appendingPathComponent(inboxFolderName, isDirectory: true)
+    if !FileManager.default.fileExists(atPath: inboxURL.path) {
+      try FileManager.default.createDirectory(
+        at: inboxURL,
+        withIntermediateDirectories: true
+      )
+    }
+    return inboxURL
+  }
+}
+
+private struct PendingCapturePayload: Codable {
+  let id: String
+  let rawText: String
+  let capturedAt: String
+}
+
 #if canImport(FoundationModels)
 import FoundationModels
 
