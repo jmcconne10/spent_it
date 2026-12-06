@@ -70,14 +70,19 @@ function formatDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+async function promptLine(label: string): Promise<string> {
+  input.resume();
+  const rl = readline.createInterface({ input, output });
+  try {
+    return (await rl.question(label)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
 async function promptSecret(label: string): Promise<string> {
   if (!input.isTTY) {
-    const rl = readline.createInterface({ input, output });
-    try {
-      return (await rl.question(label)).trim();
-    } finally {
-      rl.close();
-    }
+    return promptLine(label);
   }
 
   output.write(label);
@@ -90,14 +95,15 @@ async function promptSecret(label: string): Promise<string> {
     const onData = (chunk: string) => {
       for (const ch of chunk) {
         if (ch === "\r" || ch === "\n") {
+          input.off("data", onData);
           input.setRawMode(false);
           input.pause();
-          input.off("data", onData);
           output.write("\n");
           resolve(chars.join(""));
           return;
         }
         if (ch === "\u0003") {
+          input.off("data", onData);
           input.setRawMode(false);
           output.write("\n");
           process.exit(130);
@@ -129,167 +135,163 @@ async function main(): Promise<void> {
     deviceUuid,
   });
 
-  const rl = readline.createInterface({ input, output });
-  try {
-    console.log(`Device-UUID: ${deviceUuid}`);
+  console.log(`Device-UUID: ${deviceUuid}`);
 
-    if (!existingToken) {
-      const email =
-        process.env.MONARCH_EMAIL || (await rl.question("Monarch email: ")).trim();
-      const password =
-        process.env.MONARCH_PASSWORD || (await promptSecret("Monarch password: "));
+  if (!existingToken) {
+    const email =
+      process.env.MONARCH_EMAIL || (await promptLine("Monarch email: "));
+    const password =
+      process.env.MONARCH_PASSWORD ||
+      (await promptSecret("Monarch password: "));
 
-      console.log("Logging in to https://api.monarch.com/auth/login/ ...");
-      let loginResult = await client.login({ email, password });
+    console.log("Logging in to https://api.monarch.com/auth/login/ ...");
+    let loginResult = await client.login({ email, password });
 
-      if (loginResult.status === "mfa_required") {
-        const promptLabel =
-          loginResult.method === "email_otp"
-            ? "Monarch emailed a verification code. Enter code: "
-            : "Enter 6-digit MFA / device verification code: ";
-        const code = (await rl.question(promptLabel)).trim();
-        loginResult = await client.login({
-          email,
-          password,
-          ...(loginResult.method === "email_otp"
-            ? { emailOtp: code }
-            : { mfaCode: code }),
-        });
-      }
-
-      if (loginResult.status !== "authenticated") {
-        throw new Error("Authentication did not complete after MFA step.");
-      }
-
-      console.log(
-        opts.printToken
-          ? `Authenticated! Token: ${loginResult.token}`
-          : `Authenticated! (token length: ${loginResult.token.length})`
-      );
-    } else {
-      console.log("Using MONARCH_TOKEN from environment.");
-    }
-
-    const me = await client.getMe();
-    const derivedTagName = `${me.firstName}'s note`;
-    console.log(
-      `\nProfile (me): id=${me.id} firstName="${me.firstName}" email=${me.email}`
-    );
-    console.log(`Derived per-person tag: "${derivedTagName}"`);
-
-    const categories = await client.getCategories();
-    console.log(`\nCategories: ${categories.length} total`);
-    for (const cat of categories.slice(0, 10)) {
-      console.log(`  - ${cat.id}: ${cat.name} (${cat.groupName ?? "ungrouped"})`);
-    }
-
-    const tags = await client.getTags();
-    console.log(`\nTags: ${tags.length} total`);
-    for (const tag of tags) {
-      console.log(`  - ${tag.id}: ${tag.name} (${tag.color ?? "no color"})`);
-    }
-
-    const end = new Date();
-    const start = new Date(end.getTime() - opts.days * 24 * 60 * 60 * 1000);
-    const startDate = formatDate(start);
-    const endDate = formatDate(end);
-
-    const txns = await client.getTransactions({ startDate, endDate });
-    const postedExpenses = txns.filter((t) => !t.pending && t.amount < 0);
-    console.log(
-      `\nTransactions (${startDate}..${endDate}): ${txns.length} total, ${postedExpenses.length} posted expenses`
-    );
-    for (const txn of postedExpenses.slice(0, 10)) {
-      const tagList = txn.tags.map((t) => t.name).join(", ") || "none";
-      console.log(
-        `  - ${txn.id} | ${txn.date} | $${Math.abs(txn.amount).toFixed(2)} | ${txn.merchantName} | cat=${txn.categoryId ?? "none"} | needsReview=${txn.needsReview} | tags=[${tagList}]`
-      );
-    }
-
-    if (!opts.writeTxnId) {
-      console.log(
-        "\nRead-only proof complete! Re-run with `--write-txn <id>` to test writing and reverting one safe transaction."
-      );
-      return;
-    }
-
-    const before = await client.getTransaction(opts.writeTxnId);
-    if (!before) {
-      throw new Error(`Transaction not found: ${opts.writeTxnId}`);
-    }
-
-    console.log("\nTarget transaction BEFORE write:");
-    console.log(JSON.stringify(before, null, 2));
-
-    const confirm = (
-      await rl.question(
-        `Proceed with temporary test write + immediate revert on ${before.id}? (y/N): `
-      )
-    )
-      .trim()
-      .toLowerCase();
-    if (confirm !== "y") {
-      console.log("Aborted write test.");
-      return;
-    }
-
-    let userTag = tags.find(
-      (t) => t.name.toLowerCase() === derivedTagName.toLowerCase()
-    );
-    if (!userTag) {
-      console.log(`Creating missing tag "${derivedTagName}" ...`);
-      userTag = await client.createTag(derivedTagName);
-    }
-
-    const originalTagIds = before.tags.map((t) => t.id);
-    const nextTagIds = Array.from(new Set([...originalTagIds, userTag.id]));
-    const proofMarker = "[Spent It API proof]";
-    const nextNotes = before.notes
-      ? `${before.notes}\n${proofMarker}`
-      : proofMarker;
-    const nextCategoryId = opts.writeCategoryId ?? before.categoryId;
-
-    try {
-      console.log("\nApplying temporary test update...");
-      await client.updateTransaction(before.id, {
-        categoryId: nextCategoryId,
-        notes: nextNotes,
-        needsReview: true,
-        tagIds: nextTagIds,
+    if (loginResult.status === "mfa_required") {
+      console.log(`Monarch requested MFA (${loginResult.method}).`);
+      const promptLabel =
+        loginResult.method === "email_otp"
+          ? "Monarch emailed a verification code. Enter code: "
+          : "Enter 6-digit MFA / device verification code: ";
+      const code = await promptLine(promptLabel);
+      console.log("Submitting verification code...");
+      loginResult = await client.login({
+        email,
+        password,
+        ...(loginResult.method === "email_otp"
+          ? { emailOtp: code }
+          : { mfaCode: code }),
       });
-
-      const afterWrite = await client.getTransaction(before.id);
-      console.log("Re-fetched AFTER write:");
-      console.log(JSON.stringify(afterWrite, null, 2));
-
-      if (!afterWrite?.notes.includes(proofMarker)) {
-        throw new Error("Expected proof marker in transaction notes after write.");
-      }
-      if (!afterWrite.tags.some((t) => t.id === userTag.id)) {
-        throw new Error("Expected per-person tag on transaction after write.");
-      }
-      if (!afterWrite.needsReview) {
-        throw new Error("Expected needsReview=true after write.");
-      }
-      console.log("Write verified cleanly!");
-    } finally {
-      console.log("\nReverting transaction back to exact pre-claim snapshot...");
-      await client.updateTransaction(before.id, {
-        categoryId: before.categoryId,
-        notes: before.notes,
-        needsReview: before.needsReview,
-        tagIds: originalTagIds,
-      });
-
-      const afterRevert = await client.getTransaction(before.id);
-      console.log("Re-fetched AFTER revert:");
-      console.log(JSON.stringify(afterRevert, null, 2));
     }
 
-    console.log("\nWrite + revert proof complete!");
-  } finally {
-    rl.close();
+    if (loginResult.status !== "authenticated") {
+      throw new Error("Authentication did not complete after MFA step.");
+    }
+
+    console.log(
+      opts.printToken
+        ? `Authenticated! Token: ${loginResult.token}`
+        : `Authenticated! (token length: ${loginResult.token.length})`
+    );
+  } else {
+    console.log("Using MONARCH_TOKEN from environment.");
   }
+
+  const me = await client.getMe();
+  const derivedTagName = `${me.firstName}'s note`;
+  console.log(
+    `\nProfile (me): id=${me.id} firstName="${me.firstName}" email=${me.email}`
+  );
+  console.log(`Derived per-person tag: "${derivedTagName}"`);
+
+  const categories = await client.getCategories();
+  console.log(`\nCategories: ${categories.length} total`);
+  for (const cat of categories.slice(0, 10)) {
+    console.log(`  - ${cat.id}: ${cat.name} (${cat.groupName ?? "ungrouped"})`);
+  }
+
+  const tags = await client.getTags();
+  console.log(`\nTags: ${tags.length} total`);
+  for (const tag of tags) {
+    console.log(`  - ${tag.id}: ${tag.name} (${tag.color ?? "no color"})`);
+  }
+
+  const end = new Date();
+  const start = new Date(end.getTime() - opts.days * 24 * 60 * 60 * 1000);
+  const startDate = formatDate(start);
+  const endDate = formatDate(end);
+
+  const txns = await client.getTransactions({ startDate, endDate });
+  const postedExpenses = txns.filter((t) => !t.pending && t.amount < 0);
+  console.log(
+    `\nTransactions (${startDate}..${endDate}): ${txns.length} total, ${postedExpenses.length} posted expenses`
+  );
+  for (const txn of postedExpenses.slice(0, 10)) {
+    const tagList = txn.tags.map((t) => t.name).join(", ") || "none";
+    console.log(
+      `  - ${txn.id} | ${txn.date} | $${Math.abs(txn.amount).toFixed(2)} | ${txn.merchantName} | cat=${txn.categoryId ?? "none"} | needsReview=${txn.needsReview} | tags=[${tagList}]`
+    );
+  }
+
+  if (!opts.writeTxnId) {
+    console.log(
+      "\nRead-only proof complete! Re-run with `--write-txn <id>` to test writing and reverting one safe transaction."
+    );
+    return;
+  }
+
+  const before = await client.getTransaction(opts.writeTxnId);
+  if (!before) {
+    throw new Error(`Transaction not found: ${opts.writeTxnId}`);
+  }
+
+  console.log("\nTarget transaction BEFORE write:");
+  console.log(JSON.stringify(before, null, 2));
+
+  const confirm = (
+    await promptLine(
+      `Proceed with temporary test write + immediate revert on ${before.id}? (y/N): `
+    )
+  ).toLowerCase();
+  if (confirm !== "y") {
+    console.log("Aborted write test.");
+    return;
+  }
+
+  let userTag = tags.find(
+    (t) => t.name.toLowerCase() === derivedTagName.toLowerCase()
+  );
+  if (!userTag) {
+    console.log(`Creating missing tag "${derivedTagName}" ...`);
+    userTag = await client.createTag(derivedTagName);
+  }
+
+  const originalTagIds = before.tags.map((t) => t.id);
+  const nextTagIds = Array.from(new Set([...originalTagIds, userTag.id]));
+  const proofMarker = "[Spent It API proof]";
+  const nextNotes = before.notes
+    ? `${before.notes}\n${proofMarker}`
+    : proofMarker;
+  const nextCategoryId = opts.writeCategoryId ?? before.categoryId;
+
+  try {
+    console.log("\nApplying temporary test update...");
+    await client.updateTransaction(before.id, {
+      categoryId: nextCategoryId,
+      notes: nextNotes,
+      needsReview: true,
+      tagIds: nextTagIds,
+    });
+
+    const afterWrite = await client.getTransaction(before.id);
+    console.log("Re-fetched AFTER write:");
+    console.log(JSON.stringify(afterWrite, null, 2));
+
+    if (!afterWrite?.notes.includes(proofMarker)) {
+      throw new Error("Expected proof marker in transaction notes after write.");
+    }
+    if (!afterWrite.tags.some((t) => t.id === userTag.id)) {
+      throw new Error("Expected per-person tag on transaction after write.");
+    }
+    if (!afterWrite.needsReview) {
+      throw new Error("Expected needsReview=true after write.");
+    }
+    console.log("Write verified cleanly!");
+  } finally {
+    console.log("\nReverting transaction back to exact pre-claim snapshot...");
+    await client.updateTransaction(before.id, {
+      categoryId: before.categoryId,
+      notes: before.notes,
+      needsReview: before.needsReview,
+      tagIds: originalTagIds,
+    });
+
+    const afterRevert = await client.getTransaction(before.id);
+    console.log("Re-fetched AFTER revert:");
+    console.log(JSON.stringify(afterRevert, null, 2));
+  }
+
+  console.log("\nWrite + revert proof complete!");
 }
 
 main().catch((err) => {
