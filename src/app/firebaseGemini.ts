@@ -9,18 +9,19 @@ import {
   getToken,
   initializeAppCheck,
   ReactNativeFirebaseAppCheckProvider,
+  type AppCheck,
 } from "@react-native-firebase/app-check";
 import { createGeminiNoteParser } from "../parser/gemini.ts";
 import type { NoteParser } from "../parser/types.ts";
 import { appLog } from "./debugLog.ts";
 
-let appCheckReadyPromise: Promise<void> | null = null;
+let appCheckReadyPromise: Promise<AppCheck> | null = null;
 
 /**
  * Configures Firebase App Check and waits for native provider setup to complete
- * so `@react-native-firebase/ai` never races ahead with a nil native provider.
+ * so `@react-native-firebase/ai` receives the initialized AppCheck instance.
  */
-export function ensureFirebaseAppCheck(): Promise<void> {
+export function ensureFirebaseAppCheck(): Promise<AppCheck> {
   if (!appCheckReadyPromise) {
     appCheckReadyPromise = (async () => {
       const app = getApp();
@@ -48,6 +49,8 @@ export function ensureFirebaseAppCheck(): Promise<void> {
         const msg = err instanceof Error ? err.message : String(err);
         appLog(`App Check token check warning: ${msg}`, "warn");
       }
+
+      return appCheckInstance;
     })();
   }
   return appCheckReadyPromise;
@@ -76,11 +79,14 @@ const firebasePurchaseSchema = Schema.object({
 export function createFirebaseGeminiNoteParser(): NoteParser {
   return createGeminiNoteParser({
     generateJson: async (prompt: string): Promise<string> => {
-      await ensureFirebaseAppCheck();
+      const appCheck = await ensureFirebaseAppCheck();
       appLog("Calling Gemini (gemini-2.5-flash) via Firebase AI Logic...");
       try {
         const app = getApp();
-        const ai = getAI(app, { backend: new GoogleAIBackend() });
+        const ai = getAI(app, {
+          backend: new GoogleAIBackend(),
+          appCheck,
+        });
         const model = getGenerativeModel(ai, {
           model: "gemini-2.5-flash",
           generationConfig: {
