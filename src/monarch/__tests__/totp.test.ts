@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateTotp } from "../totp.ts";
+import { generateTotp, resolveMfaCode } from "../totp.ts";
 
 // Official RFC 6238 SHA-1 test secret ("12345678901234567890" in Base32)
 const RFC_6238_BASE32_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
@@ -17,5 +17,10 @@ describe("generateTotp", () => {
     expect(
       generateTotp("gezd gnbv-gy3t qojq gezd gnbv gy3t qojq", 59_000)
     ).toBe("287082");
+  });
+
+  it("resolveMfaCode passes through 6-digit codes and derives TOTP from Base32 seeds", () => {
+    expect(resolveMfaCode(" 123 456 ")).toBe("123456");
+    expect(resolveMfaCode(RFC_6238_BASE32_SECRET, 59_000)).toBe("287082");
   });
 });

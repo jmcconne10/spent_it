@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { resolveMfaCode } from "../../monarch/totp.ts";
 import type { MonarchClient } from "../../monarch/types.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
@@ -29,10 +30,12 @@ export function LoginScreen({ monarch, onAuthenticated }: LoginScreenProps) {
     setError(null);
     setSubmitting(true);
     try {
+      const resolvedTotp =
+        mfaMethod === "totp" ? resolveMfaCode(mfaCode) : undefined;
       const result = await monarch.login({
         email: email.trim(),
         password,
-        ...(mfaMethod === "totp" ? { mfaCode: mfaCode.trim() } : {}),
+        ...(mfaMethod === "totp" ? { mfaCode: resolvedTotp } : {}),
         ...(mfaMethod === "email_otp" ? { emailOtp: mfaCode.trim() } : {}),
       });
 
@@ -90,13 +93,14 @@ export function LoginScreen({ monarch, onAuthenticated }: LoginScreenProps) {
             <Text style={styles.mfaHelp}>
               {mfaMethod === "email_otp"
                 ? "Monarch emailed a verification code. Enter the 6-digit code below."
-                : "Enter the 6-digit code from your authenticator app, or check your email/texts for Monarch's verification code."}
+                : "Enter a 6-digit code from your authenticator app (or email/text), OR paste your Monarch Base32 TOTP setup key (used once and not stored)."}
             </Text>
             <TextInput
               style={styles.input}
-              placeholder="6-digit verification code"
+              placeholder="6-digit code or Base32 TOTP key"
               placeholderTextColor={colors.textSecondary}
-              keyboardType="number-pad"
+              autoCapitalize="characters"
+              autoCorrect={false}
               textContentType="oneTimeCode"
               value={mfaCode}
               onChangeText={setMfaCode}
