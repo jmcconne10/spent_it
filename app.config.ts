@@ -14,21 +14,25 @@ const config: ExpoConfig = {
   name: "Spent It",
   slug: "spent-it",
   version: "1.0.0",
+  icon: "./assets/icon.png",
   orientation: "portrait",
   scheme: "spentit",
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: BUNDLE_ID,
+    buildNumber: "1",
     supportsTablet: false,
     ...(hasGoogleServices
       ? { googleServicesFile: "./GoogleService-Info.plist" }
       : {}),
     entitlements: {
       "com.apple.security.application-groups": [APP_GROUP_ID],
+      "com.apple.developer.devicecheck.appattest-environment": "production",
     },
     infoPlist: {
       NSFaceIDUsageDescription:
         "Spent It uses Face ID to protect your purchase log and Monarch Money session.",
+      ITSAppUsesNonExemptEncryption: false,
       UIBackgroundModes: ["fetch"],
     },
   },
