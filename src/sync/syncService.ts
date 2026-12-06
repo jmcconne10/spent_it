@@ -23,6 +23,7 @@ export interface SyncServiceOptions {
   parser: NoteParser;
   getBaseCategoryGuide: () => Promise<string>;
   tagNameOverride?: () => Promise<string | null>;
+  onLog?: (message: string, level?: "info" | "warn" | "error") => void;
 }
 
 export interface RunSyncOptions {
@@ -76,6 +77,7 @@ export interface SyncService {
 
 export function createSyncService(options: SyncServiceOptions): SyncService {
   const { repo, monarch, parser } = options;
+  const log = options.onLog ?? (() => {});
 
   async function resolvePersonTagName(): Promise<string> {
     const override = (await options.tagNameOverride?.())?.trim();
@@ -167,6 +169,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
 
         // Phase 1: Parse raw notes
         const rawNotes = await repo.listByStatuses(["raw_pending_parse"]);
+        if (rawNotes.length > 0) {
+          log(`Parsing ${rawNotes.length} raw note(s)...`);
+        }
         for (const note of rawNotes) {
           try {
             const parseResult = await parser.parse({
@@ -177,6 +182,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             });
 
             if (parseResult.status === "needs_review") {
+              log(
+                `Parse needs review (${parseResult.engine}): ${parseResult.reason}`,
+                "warn"
+              );
               await repo.save({
                 ...note,
                 status: "needs_review",
@@ -186,6 +195,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               });
             } else {
               const p = parseResult.purchase;
+              log(
+                `Parsed via ${parseResult.engine}: store="${p.store}" amount=${p.approximateAmount ?? "none"} cat=${p.primaryCategoryId}`
+              );
               await repo.save({
                 ...note,
                 status: "parsed_pending_match",
@@ -203,7 +215,14 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             }
           } catch (err) {
             if (err instanceof ParserTransientError) {
-              // Retry on next sync without marking red.
+              log(`Parser retryable error: ${err.message}`, "error");
+              // Save the error message on the note so tapping it shows why it's retrying,
+              // while keeping status raw_pending_parse so it retries automatically.
+              await repo.save({
+                ...note,
+                parseError: `Retrying parse: ${err.message}`,
+                updatedAt: now,
+              });
               continue;
             }
             throw err;

@@ -13,6 +13,7 @@ import type {
 } from "../storage/types.ts";
 import { unlockWithBiometrics } from "./authSession.ts";
 import { registerBackgroundSync } from "./backgroundSync.ts";
+import { getAppLogs } from "./debugLog.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
 import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
 import { HomeScreen } from "./screens/HomeScreen.tsx";
@@ -203,6 +204,7 @@ export function App() {
             tagOverride={tagOverride}
             activeEngine={activeEngine}
             baseCategoryGuide={baseGuide}
+            logs={getAppLogs()}
             onSaveTagOverride={async (next) => {
               await runtime.sessionStore.setTagNameOverride(next);
               setTagOverride(next);

@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import type { ParserEngine } from "../../parser/types.ts";
+import type { LogEntry } from "../debugLog.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface SettingsScreenProps {
@@ -16,6 +17,7 @@ export interface SettingsScreenProps {
   tagOverride: string | null;
   activeEngine: ParserEngine;
   baseCategoryGuide: string;
+  logs: LogEntry[];
   onSaveTagOverride: (next: string | null) => Promise<void>;
   onImportBaseGuide: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -28,6 +30,7 @@ export function SettingsScreen({
   tagOverride,
   activeEngine,
   baseCategoryGuide,
+  logs,
   onSaveTagOverride,
   onImportBaseGuide,
   onSignOut,
@@ -109,6 +112,23 @@ export function SettingsScreen({
           </Pressable>
           <View style={styles.guidePreview}>
             <Text style={styles.guideText}>{baseCategoryGuide}</Text>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Recent Diagnostics Logs</Text>
+          <View style={styles.guidePreview}>
+            <Text style={styles.guideText}>
+              {logs.length === 0
+                ? "(No logs yet)"
+                : logs
+                    .slice(0, 25)
+                    .map(
+                      (l) =>
+                        `${l.timestamp} [${l.level.toUpperCase()}] ${l.message}`
+                    )
+                    .join("\n")}
+            </Text>
           </View>
         </View>
 

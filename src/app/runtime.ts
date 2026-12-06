@@ -27,7 +27,11 @@ import {
   createCategoryGuideStore,
   type CategoryGuideStore,
 } from "./categoryGuideStore.ts";
-import { createFirebaseGeminiNoteParser } from "./firebaseGemini.ts";
+import { appLog } from "./debugLog.ts";
+import {
+  createFirebaseGeminiNoteParser,
+  ensureFirebaseAppCheck,
+} from "./firebaseGemini.ts";
 
 export interface AppRuntime {
   sessionStore: SessionStore;
@@ -99,6 +103,13 @@ async function initAppRuntime(): Promise<AppRuntime> {
     geminiParser: createFirebaseGeminiNoteParser(),
   });
 
+  // Warm up Firebase App Check early at startup when Gemini may be used.
+  const activeEngine = await parser.getActiveEngine();
+  appLog(`Active parser engine: ${activeEngine}`);
+  if (activeEngine === "gemini") {
+    void ensureFirebaseAppCheck();
+  }
+
   return {
     sessionStore,
     biometrics,
@@ -117,6 +128,7 @@ async function initAppRuntime(): Promise<AppRuntime> {
         parser,
         getBaseCategoryGuide: () => guideStore.getBaseGuide(),
         tagNameOverride: () => sessionStore.getTagNameOverride(),
+        onLog: appLog,
       });
     },
     async drainSiriInbox(): Promise<number> {
