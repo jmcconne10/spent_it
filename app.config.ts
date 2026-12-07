@@ -33,6 +33,7 @@ const config: ExpoConfig = {
       NSFaceIDUsageDescription:
         "Spent It uses Face ID to protect your purchase log and Monarch Money session.",
       ITSAppUsesNonExemptEncryption: false,
+      LSApplicationQueriesSchemes: ["monarchmoney"],
       UIBackgroundModes: ["fetch"],
     },
   },

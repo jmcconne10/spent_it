@@ -20,6 +20,10 @@ import type {
 } from "../../monarch/types.ts";
 import type { PurchaseNote } from "../../storage/types.ts";
 import type { EditNoteUpdates } from "../../sync/syncService.ts";
+import {
+  formatShortIsoDate,
+  partitionCandidateTransactions,
+} from "../monarchLinks.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface EntryDetailScreenProps {
@@ -29,6 +33,9 @@ export interface EntryDetailScreenProps {
   onSaveEdits: (updates: EditNoteUpdates) => Promise<void>;
   onConfirmTie: () => Promise<void>;
   onLinkTransaction: (transactionId: string) => Promise<void>;
+  onUnlinkTransaction: () => Promise<void>;
+  onRefreshMatched: () => Promise<void>;
+  onOpenMonarchTransaction: (transactionId: string) => void;
   onDelete: () => Promise<void>;
   onBack: () => void;
 }
@@ -40,6 +47,9 @@ export function EntryDetailScreen({
   onSaveEdits,
   onConfirmTie,
   onLinkTransaction,
+  onUnlinkTransaction,
+  onRefreshMatched,
+  onOpenMonarchTransaction,
   onDelete,
   onBack,
 }: EntryDetailScreenProps) {
@@ -53,12 +63,46 @@ export function EntryDetailScreen({
     note.conciseNote ?? note.rawText
   );
   const [saving, setSaving] = useState(false);
+  const [refreshingClaim, setRefreshingClaim] = useState(false);
   const [showTxnPicker, setShowTxnPicker] = useState(
     note.status === "matched_tie" || note.status === "never_matched"
+  );
+  const [showAllWindowTxns, setShowAllWindowTxns] = useState(
+    note.status === "never_matched"
   );
   const [candidateTxns, setCandidateTxns] = useState<MonarchTransaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+
+  // Keep category selector aligned if live refresh updates primaryCategoryId
+  useEffect(() => {
+    if (note.primaryCategoryId) {
+      setCategoryId(note.primaryCategoryId);
+    }
+  }, [note.primaryCategoryId]);
+
+  // Live-refresh matched Monarch details when opening a matched/tie entry
+  useEffect(() => {
+    if (!note.claim) {
+      return;
+    }
+    let cancelled = false;
+    setRefreshingClaim(true);
+    onRefreshMatched()
+      .catch(() => {
+        // Cached details remain visible if Monarch refresh fails offline.
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRefreshingClaim(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [note.id, note.claim?.monarchTransactionId]);
 
   useEffect(() => {
     if (!showTxnPicker) {
@@ -132,6 +176,47 @@ export function EntryDetailScreen({
     }
   }
 
+  function handleConfirmUnlink() {
+    Alert.alert(
+      "Unlink Wrong Match",
+      "Revert this Monarch transaction back to its previous state and keep searching for the real match?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Unlink",
+          style: "destructive",
+          onPress: () => {
+            setSaving(true);
+            setError(null);
+            onUnlinkTransaction()
+              .then(onBack)
+              .catch((err) =>
+                setError(
+                  err instanceof Error ? err.message : "Unlink failed."
+                )
+              )
+              .finally(() => setSaving(false));
+          },
+        },
+      ]
+    );
+  }
+
+  async function handleSelectCandidate(txnId: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      await onLinkTransaction(txnId);
+      onBack();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to link transaction."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleConfirmDelete() {
     Alert.alert(
       "Delete Entry",
@@ -158,6 +243,21 @@ export function EntryDetailScreen({
       ]
     );
   }
+
+  const { possibleMatches, otherTransactions } = partitionCandidateTransactions({
+    transactions: candidateTxns,
+    tieCandidateIds: note.tieCandidateIds,
+    linkedTransactionId: note.claim?.monarchTransactionId,
+    store: note.store,
+  });
+
+  const matchedCategoryLabel =
+    note.claim?.matchedCategoryName ??
+    (note.claim?.matchedCategoryId
+      ? (categoryNameById.get(note.claim.matchedCategoryId) ?? "Categorized")
+      : note.primaryCategoryId
+        ? (categoryNameById.get(note.primaryCategoryId) ?? "Categorized")
+        : "Uncategorized");
 
   const filteredCategories = categories.filter((c) => {
     const q = categorySearch.trim().toLowerCase();
@@ -193,34 +293,151 @@ export function EntryDetailScreen({
           </View>
         ) : null}
 
+        {note.claim ? (
+          <View style={styles.monarchCard}>
+            <View style={styles.monarchCardHeader}>
+              <Text style={styles.monarchCardTitle}>
+                {note.status === "matched_tie"
+                  ? "Tentative Monarch Match (Tie)"
+                  : "Matched in Monarch"}
+              </Text>
+              <View style={styles.monarchStatusRow}>
+                {refreshingClaim ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : null}
+                {note.claim.matchedPending !== undefined ? (
+                  <View
+                    style={[
+                      styles.statusPill,
+                      note.claim.matchedPending
+                        ? styles.statusPillPending
+                        : styles.statusPillPosted,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusPillText,
+                        note.claim.matchedPending
+                          ? styles.statusPillPendingText
+                          : styles.statusPillPostedText,
+                      ]}
+                    >
+                      {note.claim.matchedPending ? "Pending" : "Posted"}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
+            <View style={styles.monarchDetailRow}>
+              <Text style={styles.monarchMerchant} numberOfLines={1}>
+                {note.claim.matchedMerchantName ?? note.store ?? "Transaction"}
+              </Text>
+              {note.claim.matchedAmount !== undefined ? (
+                <Text style={styles.monarchAmount}>
+                  ${Math.abs(note.claim.matchedAmount).toFixed(2)}
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={styles.monarchGrid}>
+              <Text style={styles.monarchMetaLine}>
+                <Text style={styles.monarchMetaLabel}>Account: </Text>
+                {note.claim.matchedAccountName ?? "—"}
+              </Text>
+              <Text style={styles.monarchMetaLine}>
+                <Text style={styles.monarchMetaLabel}>Date: </Text>
+                {note.claim.matchedDate
+                  ? formatShortIsoDate(note.claim.matchedDate)
+                  : "—"}
+              </Text>
+              <Text style={styles.monarchMetaLine}>
+                <Text style={styles.monarchMetaLabel}>Category: </Text>
+                {matchedCategoryLabel}
+              </Text>
+            </View>
+
+            <View style={styles.monarchCardActions}>
+              <Pressable
+                style={styles.openMonarchLinkBtn}
+                onPress={() =>
+                  onOpenMonarchTransaction(note.claim!.monarchTransactionId)
+                }
+              >
+                <Text style={styles.openMonarchLinkText}>
+                  Open in Monarch ↗
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.unlinkButton}
+                disabled={saving}
+                onPress={handleConfirmUnlink}
+              >
+                <Text style={styles.unlinkButtonText}>
+                  Unlink (Wrong Match)
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {note.status === "matched_tie" ? (
+          <View style={styles.possibleSection}>
+            <Text style={styles.possibleTitle}>
+              Possible Matches
+              {possibleMatches.length > 0 ? ` (${possibleMatches.length})` : ""}
+            </Text>
+            <Text style={styles.possibleSubtitle}>
+              Multiple Monarch transactions could match this entry. Confirm the
+              linked one or tap a different transaction to switch.
+            </Text>
+            <Pressable
+              style={styles.confirmTieButton}
+              disabled={saving}
+              onPress={async () => {
+                setSaving(true);
+                try {
+                  await onConfirmTie();
+                  onBack();
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Failed to confirm tie."
+                  );
+                } finally {
+                  setSaving(false);
+                }
+              }}
+            >
+              <Text style={styles.confirmTieText}>
+                Confirm Linked Transaction (Clear Needs Review)
+              </Text>
+            </Pressable>
+
+            {loadingTxns ? (
+              <ActivityIndicator style={{ marginVertical: spacing.sm }} />
+            ) : (
+              <View style={styles.txnList}>
+                {possibleMatches.map((txn) => (
+                  <CandidateTransactionCard
+                    key={txn.id}
+                    txn={txn}
+                    categoryNameById={categoryNameById}
+                    isLinked={note.claim?.monarchTransactionId === txn.id}
+                    disabled={saving}
+                    onSelect={() => void handleSelectCandidate(txn.id)}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
+
         <View style={styles.rawBox}>
           <Text style={styles.label}>Spoken note</Text>
           <Text style={styles.rawText}>{note.rawText}</Text>
         </View>
-
-        {note.status === "matched_tie" ? (
-          <Pressable
-            style={styles.confirmTieButton}
-            disabled={saving}
-            onPress={async () => {
-              setSaving(true);
-              try {
-                await onConfirmTie();
-                onBack();
-              } catch (err) {
-                setError(
-                  err instanceof Error ? err.message : "Failed to confirm tie."
-                );
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <Text style={styles.confirmTieText}>
-              Confirm Linked Transaction (Clear Needs Review)
-            </Text>
-          </Pressable>
-        ) : null}
 
         <Text style={styles.label}>Store</Text>
         <TextInput
@@ -289,12 +506,27 @@ export function EntryDetailScreen({
 
         <Pressable
           style={styles.pickerToggle}
-          onPress={() => setShowTxnPicker((prev) => !prev)}
+          onPress={() => {
+            if (!showTxnPicker) {
+              setShowTxnPicker(true);
+              setShowAllWindowTxns(note.status === "matched_tie");
+            } else if (note.status === "matched_tie") {
+              setShowAllWindowTxns((prev) => !prev);
+            } else {
+              setShowTxnPicker(false);
+            }
+          }}
         >
           <Text style={styles.pickerToggleText}>
-            {note.claim
-              ? "Switch Monarch Transaction"
-              : "Pick Monarch Transaction Manually"}
+            {note.status === "matched_tie"
+              ? showAllWindowTxns
+                ? "Hide All Transactions in Window"
+                : `Browse All Transactions in Window${otherTransactions.length > 0 ? ` (${otherTransactions.length})` : ""}`
+              : showTxnPicker
+                ? "Hide Monarch Transactions"
+                : note.claim
+                  ? "Switch Monarch Transaction"
+                  : "Pick Monarch Transaction Manually"}
           </Text>
         </Pressable>
 
@@ -307,46 +539,58 @@ export function EntryDetailScreen({
                 No transactions found in the 7-day back / 10-day forward window.
               </Text>
             ) : (
-              candidateTxns.map((txn) => {
-                const isLinked =
-                  note.claim?.monarchTransactionId === txn.id;
-                return (
+              <>
+                {note.status !== "matched_tie" && possibleMatches.length > 0 ? (
+                  <>
+                    <Text style={styles.txnSubheading}>
+                      Possible Matches ({possibleMatches.length})
+                    </Text>
+                    {possibleMatches.map((txn) => (
+                      <CandidateTransactionCard
+                        key={txn.id}
+                        txn={txn}
+                        categoryNameById={categoryNameById}
+                        isLinked={note.claim?.monarchTransactionId === txn.id}
+                        disabled={saving}
+                        onSelect={() => void handleSelectCandidate(txn.id)}
+                      />
+                    ))}
+                  </>
+                ) : null}
+
+                {note.status !== "matched_tie" &&
+                otherTransactions.length > 0 &&
+                !showAllWindowTxns ? (
                   <Pressable
-                    key={txn.id}
-                    style={[styles.txnRow, isLinked && styles.txnRowLinked]}
-                    disabled={saving}
-                    onPress={async () => {
-                      setSaving(true);
-                      try {
-                        await onLinkTransaction(txn.id);
-                        onBack();
-                      } catch (err) {
-                        setError(
-                          err instanceof Error
-                            ? err.message
-                            : "Failed to link transaction."
-                        );
-                      } finally {
-                        setSaving(false);
-                      }
-                    }}
+                    style={styles.browseAllToggle}
+                    onPress={() => setShowAllWindowTxns(true)}
                   >
-                    <View style={styles.txnTop}>
-                      <Text style={styles.txnMerchant}>
-                        {txn.merchantName || "(No merchant)"}
-                      </Text>
-                      <Text style={styles.txnAmount}>
-                        ${Math.abs(txn.amount).toFixed(2)}
-                      </Text>
-                    </View>
-                    <Text style={styles.txnMeta}>
-                      {txn.date}
-                      {txn.pending ? " • Pending" : ""}
-                      {isLinked ? " • Currently linked" : ""}
+                    <Text style={styles.browseAllText}>
+                      Browse all transactions in window ({otherTransactions.length})
                     </Text>
                   </Pressable>
-                );
-              })
+                ) : null}
+
+                {showAllWindowTxns || possibleMatches.length === 0 ? (
+                  <>
+                    {possibleMatches.length > 0 ? (
+                      <Text style={styles.txnSubheading}>
+                        Other Transactions in Window ({otherTransactions.length})
+                      </Text>
+                    ) : null}
+                    {otherTransactions.map((txn) => (
+                      <CandidateTransactionCard
+                        key={txn.id}
+                        txn={txn}
+                        categoryNameById={categoryNameById}
+                        isLinked={note.claim?.monarchTransactionId === txn.id}
+                        disabled={saving}
+                        onSelect={() => void handleSelectCandidate(txn.id)}
+                      />
+                    ))}
+                  </>
+                ) : null}
+              </>
             )}
           </View>
         ) : null}
@@ -360,6 +604,86 @@ export function EntryDetailScreen({
         </Pressable>
       </ScrollView>
     </View>
+  );
+}
+
+function CandidateTransactionCard({
+  txn,
+  categoryNameById,
+  isLinked,
+  disabled,
+  onSelect,
+}: {
+  txn: MonarchTransaction;
+  categoryNameById: Map<string, string>;
+  isLinked: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  const categoryName =
+    txn.categoryName ??
+    (txn.categoryId ? (categoryNameById.get(txn.categoryId) ?? "Categorized") : "Uncategorized");
+
+  const metaParts: string[] = [];
+  if (txn.accountName) {
+    metaParts.push(txn.accountName);
+  }
+  metaParts.push(formatShortIsoDate(txn.date));
+  metaParts.push(categoryName);
+
+  return (
+    <Pressable
+      style={[styles.txnRow, isLinked && styles.txnRowLinked]}
+      disabled={disabled}
+      onPress={onSelect}
+    >
+      <View style={styles.txnTop}>
+        <Text style={styles.txnMerchant} numberOfLines={1}>
+          {txn.merchantName || "(No merchant)"}
+        </Text>
+        <Text style={styles.txnAmount}>
+          ${Math.abs(txn.amount).toFixed(2)}
+        </Text>
+      </View>
+
+      <Text style={styles.txnMeta} numberOfLines={1}>
+        {metaParts.join(" • ")}
+      </Text>
+
+      {txn.notes.trim() ? (
+        <Text style={styles.txnNote} numberOfLines={2}>
+          Note: {txn.notes.trim()}
+        </Text>
+      ) : null}
+
+      {isLinked || txn.pending || txn.tags.length > 0 ? (
+        <View style={styles.txnBadgeRow}>
+          {isLinked ? (
+            <View style={[styles.statusPill, styles.statusPillLinked]}>
+              <Text style={[styles.statusPillText, styles.statusPillLinkedText]}>
+                Currently linked
+              </Text>
+            </View>
+          ) : null}
+          {txn.pending ? (
+            <View style={[styles.statusPill, styles.statusPillPending]}>
+              <Text
+                style={[styles.statusPillText, styles.statusPillPendingText]}
+              >
+                Pending
+              </Text>
+            </View>
+          ) : null}
+          {txn.tags.map((tag) => (
+            <View key={tag.id} style={[styles.statusPill, styles.statusPillTag]}>
+              <Text style={[styles.statusPillText, styles.statusPillTagText]}>
+                {tag.name}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -461,12 +785,156 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
+    gap: 4,
   },
   txnRowLinked: { borderColor: colors.accent, backgroundColor: "#EFF6FF" },
-  txnTop: { flexDirection: "row", justifyContent: "space-between" },
-  txnMerchant: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
-  txnAmount: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
-  txnMeta: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
+  txnTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  txnMerchant: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  txnAmount: { fontSize: 15, fontWeight: "700", color: colors.textPrimary },
+  txnMeta: { fontSize: 13, color: colors.textSecondary },
+  txnNote: { fontSize: 12, color: colors.textSecondary, fontStyle: "italic" },
+  txnBadgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 2,
+  },
+  txnSubheading: {
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
+  },
+  browseAllToggle: {
+    paddingVertical: 10,
+    alignItems: "center",
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceMuted,
+  },
+  browseAllText: { color: colors.accent, fontWeight: "600", fontSize: 14 },
+  monarchCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    gap: spacing.xs,
+  },
+  monarchCardHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  monarchCardTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    color: colors.textSecondary,
+  },
+  monarchStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  statusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+  },
+  statusPillPending: { backgroundColor: colors.warningBg },
+  statusPillPosted: { backgroundColor: colors.successBg },
+  statusPillLinked: { backgroundColor: "#DBEAFE" },
+  statusPillTag: { backgroundColor: colors.surfaceMuted },
+  statusPillText: { fontSize: 11, fontWeight: "600" },
+  statusPillPendingText: { color: colors.warning },
+  statusPillPostedText: { color: colors.success },
+  statusPillLinkedText: { color: colors.accent },
+  statusPillTagText: { color: colors.textSecondary },
+  monarchDetailRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  monarchMerchant: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  monarchAmount: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: colors.textPrimary,
+  },
+  monarchGrid: { gap: 3, marginTop: 2 },
+  monarchMetaLine: { fontSize: 13, color: colors.textPrimary },
+  monarchMetaLabel: { color: colors.textSecondary, fontWeight: "600" },
+  monarchCardActions: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  openMonarchLinkBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+  },
+  openMonarchLinkText: {
+    color: colors.accent,
+    fontWeight: "600",
+    fontSize: 13,
+  },
+  unlinkButton: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radii.sm,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    alignItems: "center",
+  },
+  unlinkButtonText: {
+    color: colors.danger,
+    fontWeight: "600",
+    fontSize: 13,
+  },
+  possibleSection: {
+    backgroundColor: colors.dangerBg,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    gap: spacing.xs,
+  },
+  possibleTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.danger,
+  },
+  possibleSubtitle: {
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
   deleteButton: {
     marginTop: spacing.lg,
     marginBottom: spacing.xl,
