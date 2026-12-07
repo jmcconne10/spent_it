@@ -67,6 +67,32 @@ const CREATE_TAG_MUTATION = `
   }
 `;
 
+const TRANSACTION_FIELDS = `
+  id
+  amount
+  pending
+  date
+  notes
+  needsReview
+  account {
+    id
+    displayName
+  }
+  merchant {
+    id
+    name
+  }
+  category {
+    id
+    name
+  }
+  tags {
+    id
+    name
+    color
+  }
+`;
+
 const GET_TRANSACTIONS_QUERY = `
   query GetTransactionsList(
     $offset: Int
@@ -76,25 +102,7 @@ const GET_TRANSACTIONS_QUERY = `
     allTransactions(filters: $filters) {
       totalCount
       results(offset: $offset, limit: $limit) {
-        id
-        amount
-        pending
-        date
-        notes
-        needsReview
-        merchant {
-          id
-          name
-        }
-        category {
-          id
-          name
-        }
-        tags {
-          id
-          name
-          color
-        }
+        ${TRANSACTION_FIELDS}
       }
     }
   }
@@ -103,25 +111,7 @@ const GET_TRANSACTIONS_QUERY = `
 const GET_TRANSACTION_QUERY = `
   query GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
     getTransaction(id: $id, redirectPosted: $redirectPosted) {
-      id
-      amount
-      pending
-      date
-      notes
-      needsReview
-      merchant {
-        id
-        name
-      }
-      category {
-        id
-        name
-      }
-      tags {
-        id
-        name
-        color
-      }
+      ${TRANSACTION_FIELDS}
     }
   }
 `;
@@ -132,25 +122,7 @@ const UPDATE_TRANSACTION_MUTATION = `
   ) {
     updateTransaction(input: $input) {
       transaction {
-        id
-        amount
-        pending
-        date
-        notes
-        needsReview
-        merchant {
-          id
-          name
-        }
-        category {
-          id
-          name
-        }
-        tags {
-          id
-          name
-          color
-        }
+        ${TRANSACTION_FIELDS}
       }
       errors {
         message
@@ -163,25 +135,7 @@ const SET_TRANSACTION_TAGS_MUTATION = `
   mutation Web_SetTransactionTags($input: SetTransactionTagsInput!) {
     setTransactionTags(input: $input) {
       transaction {
-        id
-        amount
-        pending
-        date
-        notes
-        needsReview
-        merchant {
-          id
-          name
-        }
-        category {
-          id
-          name
-        }
-        tags {
-          id
-          name
-          color
-        }
+        ${TRANSACTION_FIELDS}
       }
       errors {
         message
@@ -197,6 +151,7 @@ interface RawMonarchTransaction {
   pending: boolean;
   notes?: string | null;
   needsReview?: boolean | null;
+  account?: { id?: string; displayName?: string | null } | null;
   merchant?: { id?: string; name?: string | null } | null;
   category?: { id?: string; name?: string | null } | null;
   tags?: Array<{ id: string; name: string; color?: string | null }> | null;
@@ -534,8 +489,10 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
     date: raw.date,
     amount: raw.amount,
     pending: raw.pending,
+    accountName: raw.account?.displayName ?? null,
     merchantName: raw.merchant?.name ?? "",
     categoryId: raw.category?.id ?? null,
+    categoryName: raw.category?.name ?? null,
     notes: raw.notes ?? "",
     tags: (raw.tags ?? []).map((tag) => ({
       id: tag.id,

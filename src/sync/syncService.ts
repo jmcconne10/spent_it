@@ -73,6 +73,8 @@ export interface SyncService {
     transactionId: string,
     now?: string
   ): Promise<PurchaseNote>;
+  unlinkTransaction(noteId: string, now?: string): Promise<PurchaseNote>;
+  refreshMatchedNote(noteId: string, now?: string): Promise<PurchaseNote>;
   deleteNote(noteId: string): Promise<void>;
 }
 
@@ -115,23 +117,29 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     txn: MonarchTransaction,
     tagId: string,
     now: string,
-    needsReviewOverride?: boolean
+    options?: {
+      needsReviewOverride?: boolean;
+      tieCandidateIds?: string[];
+      categoryNameById?: Map<string, string>;
+      excludedTransactionIds?: string[];
+    }
   ): Promise<PurchaseNote> {
     const appliedNote = note.conciseNote ?? note.rawText;
     const originalTagIds = txn.tags.map((t) => t.id);
     const nextTagIds = Array.from(new Set([...originalTagIds, tagId]));
     const combinedNote = combineNotes(txn.notes, appliedNote);
+    const targetCategoryId = note.primaryCategoryId ?? txn.categoryId;
 
-    await monarch.updateTransaction(txn.id, {
-      categoryId: note.primaryCategoryId ?? txn.categoryId,
+    const updatedTxn = await monarch.updateTransaction(txn.id, {
+      categoryId: targetCategoryId,
       notes: combinedNote,
       tagIds: nextTagIds,
-      ...(needsReviewOverride !== undefined
-        ? { needsReview: needsReviewOverride }
+      ...(options?.needsReviewOverride !== undefined
+        ? { needsReview: options.needsReviewOverride }
         : {}),
     });
 
-    const claim: PreClaimSnapshot = {
+    const baseClaim: PreClaimSnapshot = {
       monarchTransactionId: txn.id,
       originalCategoryId: txn.categoryId,
       originalNote: txn.notes,
@@ -141,11 +149,28 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       appliedTagId: tagId,
       claimedAt: now,
     };
+    const claim = applyFreshTransactionToClaim(
+      baseClaim,
+      {
+        ...updatedTxn,
+        merchantName: updatedTxn.merchantName || txn.merchantName,
+        accountName: updatedTxn.accountName ?? txn.accountName ?? null,
+        categoryId: updatedTxn.categoryId ?? targetCategoryId,
+        categoryName:
+          updatedTxn.categoryId === targetCategoryId
+            ? (updatedTxn.categoryName ?? null)
+            : null,
+      },
+      options?.categoryNameById
+    );
 
     const updated: PurchaseNote = {
       ...note,
-      status: needsReviewOverride === true ? "matched_tie" : "matched",
+      status: options?.needsReviewOverride === true ? "matched_tie" : "matched",
       claim,
+      tieCandidateIds: options?.tieCandidateIds ?? [],
+      excludedTransactionIds:
+        options?.excludedTransactionIds ?? note.excludedTransactionIds,
       updatedAt: now,
     };
     await repo.save(updated);
@@ -166,6 +191,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       try {
         const tagName = await resolvePersonTagName();
         const categories = await monarch.getCategories();
+        const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
         const baseCategoryGuide = await options.getBaseCategoryGuide();
 
         // Phase 1: Parse raw notes
@@ -258,6 +284,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
                 store: note.store,
                 approximateAmount: note.approximateAmount,
                 anchorDate,
+                excludedTransactionIds: note.excludedTransactionIds,
               },
               availableTxns
             );
@@ -312,13 +339,14 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               personTagId = await ensurePersonTag(tagName);
             }
 
-            await claimTransaction(
-              note,
-              fresh,
-              personTagId,
-              now,
-              isTie ? true : undefined
-            );
+            await claimTransaction(note, fresh, personTagId, now, {
+              needsReviewOverride: isTie ? true : undefined,
+              tieCandidateIds:
+                match.status === "tie"
+                  ? match.candidates.map((c) => c.id)
+                  : [],
+              categoryNameById,
+            });
             claimedIds.add(fresh.id);
             log(
               `${isTie ? "Tie-matched" : "Matched"} "${note.store}" -> "${fresh.merchantName}" ($${Math.abs(fresh.amount).toFixed(2)}, ${fresh.date}).`
@@ -333,6 +361,37 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         }
 
         if (!dryRun) {
+          // Phase 3: Backfill matched Monarch display details for legacy claims
+          const matchedNotes = await repo.listByStatuses([
+            "matched",
+            "matched_tie",
+          ]);
+          for (const matchedNote of matchedNotes) {
+            if (
+              !matchedNote.claim ||
+              matchedNote.claim.matchedAmount !== undefined
+            ) {
+              continue;
+            }
+            try {
+              const fresh = await monarch.getTransaction(
+                matchedNote.claim.monarchTransactionId
+              );
+              if (fresh) {
+                await repo.save({
+                  ...matchedNote,
+                  claim: applyFreshTransactionToClaim(
+                    matchedNote.claim,
+                    fresh,
+                    categoryNameById
+                  ),
+                });
+              }
+            } catch {
+              // Skip individual backfill failures so sync still completes cleanly.
+            }
+          }
+
           await repo.setSyncMetadata({
             lastSyncSucceededAt: now,
             lastSyncError: null,
@@ -407,12 +466,36 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
           existing.claim.originalNote,
           appliedNote
         );
-        await monarch.updateTransaction(existing.claim.monarchTransactionId, {
-          categoryId: nextCategoryId,
-          notes: combinedNote,
-        });
+        const updatedTxn = await monarch.updateTransaction(
+          existing.claim.monarchTransactionId,
+          {
+            categoryId: nextCategoryId,
+            notes: combinedNote,
+          }
+        );
+        let categoryNameById: Map<string, string> | undefined;
+        if (nextCategoryId && nextCategoryId !== existing.primaryCategoryId) {
+          const cats = await monarch.getCategories().catch(() => []);
+          categoryNameById = new Map(cats.map((c) => [c.id, c.name]));
+        }
+        const effectiveCategoryId = nextCategoryId ?? updatedTxn.categoryId;
+        const effectiveCategoryName =
+          (effectiveCategoryId
+            ? categoryNameById?.get(effectiveCategoryId)
+            : null) ??
+          (updatedTxn.categoryId === effectiveCategoryId
+            ? (updatedTxn.categoryName ?? null)
+            : null);
         nextClaim = {
-          ...existing.claim,
+          ...applyFreshTransactionToClaim(
+            existing.claim,
+            {
+              ...updatedTxn,
+              categoryId: effectiveCategoryId,
+              categoryName: effectiveCategoryName,
+            },
+            categoryNameById
+          ),
           appliedNote,
         };
       }
@@ -449,6 +532,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       const updated: PurchaseNote = {
         ...existing,
         status: "matched",
+        tieCandidateIds: [],
         updatedAt: now,
       };
       await repo.save(updated);
@@ -478,9 +562,89 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         await revertClaim(existing.claim);
       }
 
-      const tagName = await resolvePersonTagName();
+      const [tagName, categories] = await Promise.all([
+        resolvePersonTagName(),
+        monarch.getCategories(),
+      ]);
       const tagId = await ensurePersonTag(tagName);
-      return claimTransaction(existing, target, tagId, now, false);
+      const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+      const nextExcluded = existing.excludedTransactionIds.filter(
+        (id) => id !== transactionId
+      );
+
+      return claimTransaction(existing, target, tagId, now, {
+        needsReviewOverride: false,
+        tieCandidateIds: [],
+        categoryNameById,
+        excludedTransactionIds: nextExcluded,
+      });
+    },
+
+    async unlinkTransaction(
+      noteId: string,
+      now = new Date().toISOString()
+    ): Promise<PurchaseNote> {
+      const existing = await repo.getById(noteId);
+      if (!existing || !existing.claim) {
+        throw new Error(`Matched note not found: ${noteId}`);
+      }
+
+      const rejectedId = existing.claim.monarchTransactionId;
+      await revertClaim(existing.claim);
+
+      const nextExcluded = Array.from(
+        new Set([...existing.excludedTransactionIds, rejectedId])
+      );
+      const updated: PurchaseNote = {
+        ...existing,
+        status: "parsed_pending_match",
+        claim: null,
+        tieCandidateIds: [],
+        excludedTransactionIds: nextExcluded,
+        updatedAt: now,
+      };
+      await repo.save(updated);
+      log(
+        `Unlinked "${existing.store ?? existing.rawText}" from Monarch txn ${rejectedId} and added to exclusion list.`
+      );
+      return updated;
+    },
+
+    async refreshMatchedNote(
+      noteId: string,
+      now = new Date().toISOString()
+    ): Promise<PurchaseNote> {
+      const existing = await repo.getById(noteId);
+      if (!existing || !existing.claim) {
+        throw new Error(`Matched note not found: ${noteId}`);
+      }
+
+      const fresh = await monarch.getTransaction(
+        existing.claim.monarchTransactionId
+      );
+      if (!fresh) {
+        return existing;
+      }
+
+      // Re-read before saving so an in-flight delete/unlink/switch is never overwritten.
+      const latest = await repo.getById(noteId);
+      if (
+        !latest ||
+        latest.claim?.monarchTransactionId !==
+          existing.claim.monarchTransactionId
+      ) {
+        return latest ?? existing;
+      }
+
+      const nextClaim = applyFreshTransactionToClaim(latest.claim, fresh);
+      const updated: PurchaseNote = {
+        ...latest,
+        primaryCategoryId: fresh.categoryId,
+        claim: nextClaim,
+        updatedAt: now,
+      };
+      await repo.save(updated);
+      return updated;
     },
 
     async deleteNote(noteId: string): Promise<void> {
@@ -493,6 +657,28 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       }
       await repo.delete(noteId);
     },
+  };
+}
+
+function applyFreshTransactionToClaim(
+  claim: PreClaimSnapshot,
+  txn: MonarchTransaction,
+  categoryNameById?: Map<string, string>
+): PreClaimSnapshot {
+  const categoryId = txn.categoryId;
+  const categoryName = categoryId
+    ? (categoryNameById?.get(categoryId) ?? txn.categoryName ?? null)
+    : null;
+
+  return {
+    ...claim,
+    matchedMerchantName: txn.merchantName || claim.matchedMerchantName,
+    matchedAccountName: txn.accountName ?? null,
+    matchedAmount: txn.amount,
+    matchedDate: txn.date,
+    matchedCategoryId: categoryId,
+    matchedCategoryName: categoryName,
+    matchedPending: txn.pending,
   };
 }
 
@@ -569,7 +755,9 @@ function describeClosestUnmatched(
     return null;
   }
 
+  const excluded = new Set(note.excludedTransactionIds ?? []);
   const reasons: string[] = [];
+  if (excluded.has(best.txn.id)) reasons.push("excluded");
   if (best.txn.pending) reasons.push("pending");
   if (best.txn.amount >= 0) reasons.push("not expense");
   if (hasPersonNoteTag(best.txn)) reasons.push("already tagged");

@@ -13,14 +13,14 @@ const hasGoogleServices = fs.existsSync(googleServicesPath);
 const config: ExpoConfig = {
   name: "Spent It",
   slug: "spent-it",
-  version: "1.0.0",
+  version: "1.0.1",
   icon: "./assets/icon.png",
   orientation: "portrait",
   scheme: "spentit",
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: "1",
+    buildNumber: "2",
     supportsTablet: false,
     ...(hasGoogleServices
       ? { googleServicesFile: "./GoogleService-Info.plist" }
@@ -33,6 +33,7 @@ const config: ExpoConfig = {
       NSFaceIDUsageDescription:
         "Spent It uses Face ID to protect your purchase log and Monarch Money session.",
       ITSAppUsesNonExemptEncryption: false,
+      LSApplicationQueriesSchemes: ["monarchmoney"],
       UIBackgroundModes: ["fetch"],
     },
   },

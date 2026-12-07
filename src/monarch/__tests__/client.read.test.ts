@@ -133,11 +133,14 @@ describe("MonarchClient read operations", () => {
 
   it("fetches and normalizes transactions for a date range", async () => {
     let sentVariables: Record<string, unknown> | undefined;
+    let sentQuery = "";
     const fakeFetch: typeof fetch = async (_input, init = {}) => {
       const body = JSON.parse(String(init.body)) as {
+        query?: string;
         variables?: Record<string, unknown>;
       };
       sentVariables = body.variables;
+      sentQuery = body.query ?? "";
       return jsonResponse({
         data: {
           allTransactions: {
@@ -150,6 +153,7 @@ describe("MonarchClient read operations", () => {
                 pending: false,
                 notes: "Existing memo",
                 needsReview: false,
+                account: { id: "acc-1", displayName: "Chase Sapphire" },
                 merchant: { id: "m-1", name: "WM SUPERCENTER #1234" },
                 category: { id: "cat-2", name: "Sporting Goods" },
                 tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
@@ -161,6 +165,7 @@ describe("MonarchClient read operations", () => {
                 pending: true,
                 notes: null,
                 needsReview: true,
+                account: null,
                 merchant: null,
                 category: null,
                 tags: [],
@@ -182,6 +187,7 @@ describe("MonarchClient read operations", () => {
       endDate: "2026-12-15",
     });
 
+    expect(sentQuery).toContain("displayName");
     expect(sentVariables).toMatchObject({
       offset: 0,
       filters: {
@@ -195,8 +201,10 @@ describe("MonarchClient read operations", () => {
         date: "2026-12-05",
         amount: -52.47,
         pending: false,
+        accountName: "Chase Sapphire",
         merchantName: "WM SUPERCENTER #1234",
         categoryId: "cat-2",
+        categoryName: "Sporting Goods",
         notes: "Existing memo",
         tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
         needsReview: false,
@@ -206,8 +214,10 @@ describe("MonarchClient read operations", () => {
         date: "2026-12-06",
         amount: -18.0,
         pending: true,
+        accountName: null,
         merchantName: "",
         categoryId: null,
+        categoryName: null,
         notes: "",
         tags: [],
         needsReview: true,

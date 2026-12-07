@@ -522,4 +522,204 @@ describe("SyncService", () => {
       lastSyncError: "Monarch session expired. Please sign in again.",
     });
   });
+
+  it("snapshots matched Monarch account/amount/date/category, tracks tieCandidateIds, unlinks and excludes wrong matches, and allows manual override", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-wrong",
+          date: "2026-12-06",
+          amount: -49.5,
+          pending: true,
+          accountName: "Chase Sapphire",
+          merchantName: "AMZN MKTP US*1A2B",
+          categoryId: "cat-groceries",
+          categoryName: "Groceries",
+          notes: "Old note A",
+          tags: [],
+          needsReview: false,
+        },
+        {
+          id: "txn-right",
+          date: "2026-12-06",
+          amount: -50.25,
+          pending: false,
+          accountName: "Amex Gold",
+          merchantName: "AMAZON.COM*9Z8Y",
+          categoryId: "cat-groceries",
+          categoryName: "Groceries",
+          notes: "Old note B",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Amazon",
+          approximateAmount: 50,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-sporting", amount: 50, description: "Baseball glove" },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "Baseball glove",
+        },
+      }),
+      [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }]
+    );
+
+    const note = await repo.createRawNote({
+      id: "note-tie-unlink",
+      rawText: "Amazon $50 baseball glove",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+
+    await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    const tied = (await repo.getById(note.id))!;
+    expect(tied.status).toBe("matched_tie");
+    expect(tied.tieCandidateIds).toEqual(["txn-right", "txn-wrong"]);
+    expect(tied.claim?.matchedAccountName).toBe("Amex Gold");
+    expect(tied.claim?.matchedAmount).toBe(-50.25);
+    expect(tied.claim?.matchedDate).toBe("2026-12-06");
+    expect(tied.claim?.matchedCategoryName).toBe("Sporting Goods");
+    expect(tied.claim?.matchedPending).toBe(false);
+
+    // Unlink wrong match -> reverts txn-right, adds txn-right to excludedTransactionIds, returns to parsed_pending_match
+    const unlinked = await sync.unlinkTransaction(note.id, "2026-12-06T12:10:00Z");
+    expect(unlinked.status).toBe("parsed_pending_match");
+    expect(unlinked.claim).toBeNull();
+    expect(unlinked.tieCandidateIds).toEqual([]);
+    expect(unlinked.excludedTransactionIds).toEqual(["txn-right"]);
+    expect(monarch.transactions.get("txn-right")?.notes).toBe("Old note B");
+    expect(monarch.transactions.get("txn-right")?.categoryId).toBe("cat-groceries");
+    expect(monarch.transactions.get("txn-right")?.tags).toEqual([]);
+    expect(monarch.transactions.get("txn-right")?.needsReview).toBe(false);
+
+    // Next sync skips txn-right and confidently claims txn-wrong
+    await sync.runSync({ now: "2026-12-06T12:15:00Z" });
+    const reMatched = (await repo.getById(note.id))!;
+    expect(reMatched.status).toBe("matched");
+    expect(reMatched.claim?.monarchTransactionId).toBe("txn-wrong");
+    expect(reMatched.claim?.matchedAccountName).toBe("Chase Sapphire");
+    expect(reMatched.claim?.matchedPending).toBe(true);
+
+    // Unlink txn-wrong too -> now both are excluded, so next sync stays parsed_pending_match
+    await sync.unlinkTransaction(note.id, "2026-12-06T12:20:00Z");
+    await sync.runSync({ now: "2026-12-06T12:25:00Z" });
+    const waiting = (await repo.getById(note.id))!;
+    expect(waiting.status).toBe("parsed_pending_match");
+    expect(waiting.excludedTransactionIds).toEqual(["txn-right", "txn-wrong"]);
+
+    // Manual override can explicitly link a previously excluded transaction and removes it from exclusions
+    const manual = await sync.linkTransaction(
+      note.id,
+      "txn-right",
+      "2026-12-06T12:30:00Z"
+    );
+    expect(manual.status).toBe("matched");
+    expect(manual.claim?.monarchTransactionId).toBe("txn-right");
+    expect(manual.excludedTransactionIds).toEqual(["txn-wrong"]);
+  });
+
+  it("refreshes live Monarch details via refreshMatchedNote and backfills legacy matched claims during runSync", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-legacy",
+          date: "2026-12-05",
+          amount: -58.4,
+          pending: false,
+          accountName: "Chase Sapphire",
+          merchantName: "LA PLACITA GRILL",
+          categoryId: "cat-groceries",
+          categoryName: "Groceries",
+          notes: "Dinner",
+          tags: [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "needs_review",
+        reason: "unused",
+        engine: "apple",
+      }),
+      [{ id: "tag-robin", name: "Robin's note", color: "#4A90D9" }]
+    );
+
+    const legacyNote = await repo.createRawNote({
+      id: "note-legacy",
+      rawText: "La Placita $50 dinner",
+      capturedAt: "2026-12-05T19:00:00Z",
+    });
+    await repo.save({
+      ...legacyNote,
+      status: "matched",
+      store: "La Placita",
+      approximateAmount: 50,
+      purchasedAt: "2026-12-05",
+      primaryCategoryId: "cat-sporting",
+      conciseNote: "Dinner",
+      claim: {
+        monarchTransactionId: "txn-legacy",
+        originalCategoryId: "cat-groceries",
+        originalNote: "",
+        originalNeedsReview: false,
+        originalTagIds: [],
+        appliedNote: "Dinner",
+        appliedTagId: "tag-robin",
+        claimedAt: "2026-12-05T19:05:00Z",
+      },
+    });
+
+    // runSync backfills missing matchedAccountName/matchedAmount/matchedDate on legacy claims
+    await sync.runSync({ now: "2026-12-06T10:00:00Z" });
+    const backfilled = (await repo.getById("note-legacy"))!;
+    expect(backfilled.claim?.matchedAccountName).toBe("Chase Sapphire");
+    expect(backfilled.claim?.matchedAmount).toBe(-58.4);
+    expect(backfilled.claim?.matchedDate).toBe("2026-12-05");
+    expect(backfilled.claim?.matchedCategoryName).toBe("Groceries");
+
+    // Simulate user editing the transaction directly in Monarch (e.g. category changed & amount adjusted)
+    monarch.transactions.set("txn-legacy", {
+      ...monarch.transactions.get("txn-legacy")!,
+      amount: -62.0,
+      categoryId: "cat-sporting",
+      categoryName: "Sporting Goods",
+      pending: false,
+    });
+
+    const refreshed = await sync.refreshMatchedNote(
+      "note-legacy",
+      "2026-12-06T11:00:00Z"
+    );
+    expect(refreshed.claim?.matchedAmount).toBe(-62.0);
+    expect(refreshed.claim?.matchedCategoryName).toBe("Sporting Goods");
+    expect(refreshed.primaryCategoryId).toBe("cat-sporting");
+
+    // Clearing category to null in Monarch clears cached matchedCategoryId & matchedCategoryName
+    monarch.transactions.set("txn-legacy", {
+      ...monarch.transactions.get("txn-legacy")!,
+      categoryId: null,
+      categoryName: null,
+    });
+    const cleared = await sync.refreshMatchedNote(
+      "note-legacy",
+      "2026-12-06T11:05:00Z"
+    );
+    expect(cleared.claim?.matchedCategoryId).toBeNull();
+    expect(cleared.claim?.matchedCategoryName).toBeNull();
+    expect(cleared.primaryCategoryId).toBeNull();
+
+    // Concurrent delete while refreshMatchedNote is in flight must not resurrect the note
+    const originalGetTxn = monarch.client.getTransaction.bind(monarch.client);
+    monarch.client.getTransaction = async (id: string) => {
+      const txn = await originalGetTxn(id);
+      await repo.delete("note-legacy");
+      return txn;
+    };
+    await sync.refreshMatchedNote("note-legacy", "2026-12-06T11:10:00Z");
+    expect(await repo.getById("note-legacy")).toBeNull();
+  });
 });

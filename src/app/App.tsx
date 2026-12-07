@@ -2,7 +2,13 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  AppState,
+  Linking,
+  StyleSheet,
+  View,
+} from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { MonarchCategory, MonarchClient } from "../monarch/types.ts";
 import type { ParserEngine } from "../parser/types.ts";
@@ -14,6 +20,7 @@ import type {
 import { unlockWithBiometrics } from "./authSession.ts";
 import { registerBackgroundSync } from "./backgroundSync.ts";
 import { getAppLogs } from "./debugLog.ts";
+import { openMonarchApp, openMonarchTransaction } from "./monarchLinks.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
 import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
 import { HomeScreen } from "./screens/HomeScreen.tsx";
@@ -254,6 +261,24 @@ export function App() {
               await sync.linkTransaction(selectedNote.id, txnId);
               await reloadLocalState(runtime);
             }}
+            onUnlinkTransaction={async () => {
+              const sync = runtime.createSync(monarch);
+              await sync.unlinkTransaction(selectedNote.id);
+              await reloadLocalState(runtime);
+              void runFullSync(runtime, monarch);
+            }}
+            onRefreshMatched={async () => {
+              const noteId = selectedNote.id;
+              const sync = runtime.createSync(monarch);
+              const refreshed = await sync.refreshMatchedNote(noteId);
+              setSelectedNote((current) =>
+                current && current.id === noteId ? refreshed : current
+              );
+              await reloadLocalState(runtime);
+            }}
+            onOpenMonarchTransaction={(txnId) => {
+              void openMonarchTransaction(txnId, Linking);
+            }}
             onDelete={async () => {
               const sync = runtime.createSync(monarch);
               await sync.deleteNote(selectedNote.id);
@@ -278,6 +303,7 @@ export function App() {
             }}
             onQuickAdd={() => setScreen({ name: "quick_add" })}
             onOpenSettings={() => setScreen({ name: "settings" })}
+            onOpenMonarch={() => void openMonarchApp(Linking)}
             onReLogin={async () => {
               await runtime.sessionStore.clearToken();
               const freshClient = await runtime.createMonarch();

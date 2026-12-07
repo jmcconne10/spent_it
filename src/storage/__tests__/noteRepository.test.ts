@@ -170,4 +170,66 @@ describe("NoteRepository (SQLite)", () => {
       lastSyncError: "Monarch session expired",
     });
   });
+
+  it("persists matched Monarch metadata, tieCandidateIds, and excludedTransactionIds, and migrates v1 tables cleanly", async () => {
+    // Simulate an existing v1.0.0 SQLite database before the new columns existed
+    const executor = createNodeSqliteExecutor(":memory:");
+    await executor.exec(`
+      CREATE TABLE purchase_notes (
+        id TEXT PRIMARY KEY,
+        raw_text TEXT NOT NULL,
+        captured_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        parse_error TEXT,
+        parser_engine TEXT,
+        store TEXT,
+        approximate_amount REAL,
+        purchased_at TEXT,
+        primary_category_id TEXT,
+        concise_note TEXT,
+        parts_json TEXT NOT NULL,
+        claim_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO purchase_notes VALUES (
+        'legacy-1', 'Walmart $50', '2026-12-05T10:00:00Z', 'matched',
+        NULL, 'gemini', 'Walmart', 50, '2026-12-05', 'cat-1', 'Groceries',
+        '[]', '{"monarchTransactionId":"txn-old","originalCategoryId":null,"originalNote":"","originalNeedsReview":false,"originalTagIds":[],"appliedNote":"Groceries","appliedTagId":"tag-1","claimedAt":"2026-12-05T10:05:00Z"}',
+        '2026-12-05T10:05:00Z'
+      );
+    `);
+
+    const repo = createNoteRepository(executor);
+    await repo.init();
+
+    const legacy = await repo.getById("legacy-1");
+    expect(legacy?.excludedTransactionIds).toEqual([]);
+    expect(legacy?.tieCandidateIds).toEqual([]);
+    expect(legacy?.claim?.monarchTransactionId).toBe("txn-old");
+
+    await repo.save({
+      ...legacy!,
+      excludedTransactionIds: ["txn-wrong-1"],
+      tieCandidateIds: ["txn-a", "txn-b"],
+      claim: {
+        ...legacy!.claim!,
+        matchedMerchantName: "WM SUPERCENTER",
+        matchedAccountName: "Chase Sapphire",
+        matchedAmount: -52.34,
+        matchedDate: "2026-12-05",
+        matchedCategoryId: "cat-1",
+        matchedCategoryName: "Groceries",
+        matchedPending: false,
+      },
+    });
+
+    const reloaded = await repo.getById("legacy-1");
+    expect(reloaded?.excludedTransactionIds).toEqual(["txn-wrong-1"]);
+    expect(reloaded?.tieCandidateIds).toEqual(["txn-a", "txn-b"]);
+    expect(reloaded?.claim?.matchedAccountName).toBe("Chase Sapphire");
+    expect(reloaded?.claim?.matchedAmount).toBe(-52.34);
+    expect(reloaded?.claim?.matchedDate).toBe("2026-12-05");
+    expect(reloaded?.claim?.matchedCategoryName).toBe("Groceries");
+    expect(reloaded?.claim?.matchedPending).toBe(false);
+  });
 });

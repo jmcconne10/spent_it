@@ -14,7 +14,9 @@ import type {
   PurchaseNote,
   SyncMetadata,
 } from "../../storage/types.ts";
+import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
+import { APP_VERSION_LABEL } from "../version.ts";
 
 export interface HomeScreenProps {
   sections: HomeSections;
@@ -26,6 +28,7 @@ export interface HomeScreenProps {
   onSelectNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
   onOpenSettings: () => void;
+  onOpenMonarch: () => void;
   onReLogin: () => void;
 }
 
@@ -39,6 +42,7 @@ export function HomeScreen({
   onSelectNote,
   onQuickAdd,
   onOpenSettings,
+  onOpenMonarch,
   onReLogin,
 }: HomeScreenProps) {
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
@@ -51,7 +55,15 @@ export function HomeScreen({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Spent It</Text>
+        <View style={styles.headerBrand}>
+          <View>
+            <Text style={styles.headerTitle}>Spent It</Text>
+            <Text style={styles.versionText}>{APP_VERSION_LABEL}</Text>
+          </View>
+          <Pressable style={styles.monarchButton} onPress={onOpenMonarch}>
+            <Text style={styles.monarchButtonText}>Monarch ↗</Text>
+          </Pressable>
+        </View>
         <View style={styles.headerActions}>
           <Pressable style={styles.iconButton} onPress={onQuickAdd}>
             <Text style={styles.addButtonText}>+ Add</Text>
@@ -143,13 +155,36 @@ function SectionBlock({
       <Text style={styles.sectionTitle}>{title}</Text>
       {notes.map((note) => {
         const badge = statusBadge(note.status);
-        const categoryName = note.primaryCategoryId
-          ? (categoryNameById.get(note.primaryCategoryId) ?? "Categorized")
-          : "Uncategorized";
+        const resolvedCatId =
+          note.claim?.matchedCategoryId ?? note.primaryCategoryId;
+        const categoryName =
+          note.claim?.matchedCategoryName ??
+          (resolvedCatId
+            ? (categoryNameById.get(resolvedCatId) ?? "Categorized")
+            : "Uncategorized");
         const isRed =
           note.status === "matched_tie" ||
           note.status === "needs_review" ||
           note.status === "never_matched";
+
+        const amountLabel =
+          note.claim?.matchedAmount !== undefined
+            ? `$${Math.abs(note.claim.matchedAmount).toFixed(2)}`
+            : note.approximateAmount !== null
+              ? `~$${note.approximateAmount.toFixed(2)}`
+              : "";
+
+        const monarchSublineParts: string[] = [];
+        if (note.claim?.matchedAccountName) {
+          monarchSublineParts.push(note.claim.matchedAccountName);
+        }
+        if (note.claim?.matchedDate) {
+          monarchSublineParts.push(formatShortIsoDate(note.claim.matchedDate));
+        }
+        if (note.claim?.matchedPending) {
+          monarchSublineParts.push("Pending");
+        }
+        const monarchSubline = monarchSublineParts.join(" • ");
 
         return (
           <Pressable
@@ -159,17 +194,18 @@ function SectionBlock({
           >
             <View style={styles.cardTop}>
               <Text style={styles.storeName} numberOfLines={1}>
-                {note.store ?? "Pending parse"}
+                {note.store ?? note.claim?.matchedMerchantName ?? "Pending parse"}
               </Text>
-              <Text style={styles.amount}>
-                {note.approximateAmount !== null
-                  ? `~$${note.approximateAmount.toFixed(2)}`
-                  : ""}
-              </Text>
+              <Text style={styles.amount}>{amountLabel}</Text>
             </View>
             <Text style={styles.noteText} numberOfLines={2}>
               {note.conciseNote ?? note.rawText}
             </Text>
+            {monarchSubline ? (
+              <Text style={styles.monarchSubline} numberOfLines={1}>
+                {monarchSubline}
+              </Text>
+            ) : null}
             <View style={styles.cardBottom}>
               <Text style={styles.categoryText}>{categoryName}</Text>
               <View style={[styles.badge, { backgroundColor: badge.bg }]}>
@@ -237,10 +273,35 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  headerBrand: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
   headerTitle: {
     fontSize: 22,
     fontWeight: "700",
     color: colors.textPrimary,
+    lineHeight: 24,
+  },
+  versionText: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  monarchButton: {
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+  },
+  monarchButtonText: {
+    color: colors.accent,
+    fontWeight: "600",
+    fontSize: 13,
   },
   headerActions: {
     flexDirection: "row",
@@ -364,6 +425,11 @@ const styles = StyleSheet.create({
   },
   noteText: {
     fontSize: 14,
+    color: colors.textSecondary,
+  },
+  monarchSubline: {
+    fontSize: 12,
+    fontWeight: "500",
     color: colors.textSecondary,
   },
   cardBottom: {
