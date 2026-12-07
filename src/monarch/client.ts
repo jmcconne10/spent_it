@@ -82,6 +82,10 @@ const GET_TRANSACTIONS_QUERY = `
         date
         notes
         needsReview
+        account {
+          id
+          displayName
+        }
         merchant {
           id
           name
@@ -109,6 +113,10 @@ const GET_TRANSACTION_QUERY = `
       date
       notes
       needsReview
+      account {
+        id
+        displayName
+      }
       merchant {
         id
         name
@@ -138,6 +146,10 @@ const UPDATE_TRANSACTION_MUTATION = `
         date
         notes
         needsReview
+        account {
+          id
+          displayName
+        }
         merchant {
           id
           name
@@ -169,6 +181,10 @@ const SET_TRANSACTION_TAGS_MUTATION = `
         date
         notes
         needsReview
+        account {
+          id
+          displayName
+        }
         merchant {
           id
           name
@@ -197,6 +213,7 @@ interface RawMonarchTransaction {
   pending: boolean;
   notes?: string | null;
   needsReview?: boolean | null;
+  account?: { id?: string; displayName?: string | null } | null;
   merchant?: { id?: string; name?: string | null } | null;
   category?: { id?: string; name?: string | null } | null;
   tags?: Array<{ id: string; name: string; color?: string | null }> | null;
@@ -534,8 +551,10 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
     date: raw.date,
     amount: raw.amount,
     pending: raw.pending,
+    accountName: raw.account?.displayName ?? null,
     merchantName: raw.merchant?.name ?? "",
     categoryId: raw.category?.id ?? null,
+    categoryName: raw.category?.name ?? null,
     notes: raw.notes ?? "",
     tags: (raw.tags ?? []).map((tag) => ({
       id: tag.id,
