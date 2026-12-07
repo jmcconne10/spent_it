@@ -28,7 +28,7 @@ Repeatable release playbook for **Spent It** using trunk-based `main`, Semantic 
 ### 2. Bump Version, Build Number, and Changelog
 
 1. Read the latest tag (`git describe --tags --abbrev=0 2>/dev/null`) and inspect commits since that tag (`git log <last-tag>..HEAD --oneline`).
-2. Update `version` and increment `ios.buildNumber` in `app.config.ts`.
+2. Update `version` and increment `ios.buildNumber` in `app.config.ts`, and keep `APP_VERSION` / `IOS_BUILD_NUMBER` in `src/app/version.ts` identical.
 3. Update `version` in `package.json` to match `app.config.ts`.
 4. Prepend a new dated section `## [X.Y.Z] (Build N) — YYYY-MM-DD` to `CHANGELOG.md` grouping user-visible changes under `Added`, `Changed`, and `Fixed`.
 

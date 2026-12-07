@@ -16,6 +16,7 @@ import type {
 } from "../../storage/types.ts";
 import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
+import { APP_VERSION_LABEL } from "../version.ts";
 
 export interface HomeScreenProps {
   sections: HomeSections;
@@ -55,7 +56,10 @@ export function HomeScreen({
     <View style={styles.container}>
       <View style={styles.header}>
         <View style={styles.headerBrand}>
-          <Text style={styles.headerTitle}>Spent It</Text>
+          <View>
+            <Text style={styles.headerTitle}>Spent It</Text>
+            <Text style={styles.versionText}>{APP_VERSION_LABEL}</Text>
+          </View>
           <Pressable style={styles.monarchButton} onPress={onOpenMonarch}>
             <Text style={styles.monarchButtonText}>Monarch ↗</Text>
           </Pressable>
@@ -278,6 +282,13 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: "700",
     color: colors.textPrimary,
+    lineHeight: 24,
+  },
+  versionText: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: colors.textSecondary,
+    marginTop: 1,
   },
   monarchButton: {
     backgroundColor: colors.surfaceMuted,
