@@ -25,6 +25,8 @@ const SCHEMA_SQL = `
     concise_note TEXT,
     parts_json TEXT NOT NULL,
     claim_json TEXT,
+    excluded_transaction_ids_json TEXT NOT NULL DEFAULT '[]',
+    tie_candidate_ids_json TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL
   );
 
@@ -55,6 +57,8 @@ interface NoteRow {
   concise_note: string | null;
   parts_json: string;
   claim_json: string | null;
+  excluded_transaction_ids_json?: string | null;
+  tie_candidate_ids_json?: string | null;
   updated_at: string;
 }
 
@@ -71,6 +75,20 @@ export function createNoteRepository(
   return {
     async init(): Promise<void> {
       await sql.exec(SCHEMA_SQL);
+      const columns = await sql.all<{ name: string }>(
+        "PRAGMA table_info(purchase_notes)"
+      );
+      const existingNames = new Set(columns.map((c) => c.name));
+      if (!existingNames.has("excluded_transaction_ids_json")) {
+        await sql.exec(
+          "ALTER TABLE purchase_notes ADD COLUMN excluded_transaction_ids_json TEXT NOT NULL DEFAULT '[]'"
+        );
+      }
+      if (!existingNames.has("tie_candidate_ids_json")) {
+        await sql.exec(
+          "ALTER TABLE purchase_notes ADD COLUMN tie_candidate_ids_json TEXT NOT NULL DEFAULT '[]'"
+        );
+      }
     },
 
     async createRawNote(params: CreateRawNoteParams): Promise<PurchaseNote> {
@@ -88,6 +106,8 @@ export function createNoteRepository(
         conciseNote: null,
         parts: [],
         claim: null,
+        excludedTransactionIds: [],
+        tieCandidateIds: [],
         updatedAt: params.capturedAt,
       };
       await this.save(note);
@@ -107,8 +127,9 @@ export function createNoteRepository(
         `INSERT OR REPLACE INTO purchase_notes (
           id, raw_text, captured_at, status, parse_error, parser_engine,
           store, approximate_amount, purchased_at, primary_category_id,
-          concise_note, parts_json, claim_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          concise_note, parts_json, claim_json,
+          excluded_transaction_ids_json, tie_candidate_ids_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           note.id,
           note.rawText,
@@ -123,6 +144,8 @@ export function createNoteRepository(
           note.conciseNote,
           JSON.stringify(note.parts),
           note.claim ? JSON.stringify(note.claim) : null,
+          JSON.stringify(note.excludedTransactionIds ?? []),
+          JSON.stringify(note.tieCandidateIds ?? []),
           note.updatedAt,
         ]
       );
@@ -238,6 +261,22 @@ function rowToNote(row: NoteRow): PurchaseNote {
     claim: row.claim_json
       ? (JSON.parse(row.claim_json) as PreClaimSnapshot)
       : null,
+    excludedTransactionIds: parseStringArray(row.excluded_transaction_ids_json),
+    tieCandidateIds: parseStringArray(row.tie_candidate_ids_json),
     updatedAt: row.updated_at,
   };
+}
+
+function parseStringArray(raw: string | null | undefined): string[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }

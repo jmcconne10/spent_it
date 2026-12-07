@@ -17,6 +17,13 @@ export interface PreClaimSnapshot {
   appliedNote: string;
   appliedTagId: string;
   claimedAt: string;
+  matchedMerchantName?: string;
+  matchedAccountName?: string | null;
+  matchedAmount?: number;
+  matchedDate?: string;
+  matchedCategoryId?: string | null;
+  matchedCategoryName?: string | null;
+  matchedPending?: boolean;
 }
 
 export interface PurchaseNote {
@@ -33,6 +40,8 @@ export interface PurchaseNote {
   conciseNote: string | null;
   parts: ParsedPurchasePart[];
   claim: PreClaimSnapshot | null;
+  excludedTransactionIds: string[];
+  tieCandidateIds: string[];
   updatedAt: string;
 }
 
