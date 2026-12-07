@@ -9,6 +9,7 @@ Tell the agent *"add X to TODO"* or *"triage TODO"* anytime to log or work throu
 ## Polish & v1.x Improvements
 - [ ] **Customize base category guide** — tailor the starter `base-category-guide.md` to Joe & Robin's exact 44 Monarch categories so on-device Apple Intelligence and Gemini pick categories even more accurately.
 - [ ] **Scoring & motivation system** — add lightweight gamification to encourage logging every purchase: e.g., a logging **streak** (consecutive purchases logged or active days) and a **monthly score/summary** (number of linked/matched entries or accuracy/coverage rate for the current month).
+- [ ] **Improve record editing in Spent It** — expand/clarify editing an entry in Spent It (beyond Store / Amount / Note / Category on Entry Detail — e.g., editing purchase date, editing raw text / re-running AI parse, or making edit controls more discoverable).
 
 ## Ops & Household Rollout
 - [ ] **Verify App Attest & enable Firebase App Check Enforcement** — once Gemini parsing is confirmed working on real iPhone(s), turn **Enforce** ON for Firebase AI Logic in Firebase Console → App Check → APIs, and revoke old Simulator debug tokens when done debugging.
