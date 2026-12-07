@@ -305,4 +305,51 @@ describe("matchNote", () => {
     );
     expect(unrelatedSameAmount).toEqual({ status: "no_match" });
   });
+
+  it("skips transaction IDs listed in excludedTransactionIds", () => {
+    const result = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 50,
+        anchorDate: "2026-12-06",
+        excludedTransactionIds: ["txn-wrong"],
+      },
+      [
+        makeTxn({
+          id: "txn-wrong",
+          merchantName: "WM SUPERCENTER",
+          amount: -50.0,
+          date: "2026-12-06",
+        }),
+        makeTxn({
+          id: "txn-right",
+          merchantName: "WM SUPERCENTER",
+          amount: -51.25,
+          date: "2026-12-05",
+        }),
+      ]
+    );
+    expect(result.status).toBe("matched");
+    if (result.status === "matched") {
+      expect(result.transaction.id).toBe("txn-right");
+    }
+
+    const noOtherMatch = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 50,
+        anchorDate: "2026-12-06",
+        excludedTransactionIds: ["txn-wrong"],
+      },
+      [
+        makeTxn({
+          id: "txn-wrong",
+          merchantName: "WM SUPERCENTER",
+          amount: -50.0,
+          date: "2026-12-06",
+        }),
+      ]
+    );
+    expect(noOtherMatch).toEqual({ status: "no_match" });
+  });
 });

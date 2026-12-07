@@ -13,6 +13,7 @@ export interface MatchableNote {
   store: string;
   approximateAmount: number | null;
   anchorDate: string; // ISO date or timestamp
+  excludedTransactionIds?: ReadonlyArray<string>;
 }
 
 export type MatchResult =
@@ -42,8 +43,12 @@ export function matchNote(
   aliases: ReadonlyArray<readonly [string, string]> = DEFAULT_MERCHANT_ALIASES
 ): MatchResult {
   const scored: Array<{ txn: MonarchTransaction; score: number }> = [];
+  const excluded = new Set(note.excludedTransactionIds ?? []);
 
   for (const txn of transactions) {
+    if (excluded.has(txn.id)) {
+      continue;
+    }
     if (txn.amount >= 0) {
       continue;
     }
