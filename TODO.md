@@ -23,10 +23,11 @@ Tell the agent *"add X to TODO"* or *"triage TODO"* anytime to log or work throu
 - [ ] Cash purchase tracking
 
 ## Done
-- [x] Improve multi-match / tie UI details (`feat/match-details-and-unlink`)
-- [x] Show matched Monarch transaction details (account, exact amount, date, assigned category) with live refresh & backfill (`feat/match-details-and-unlink`)
-- [x] Dispute / unlink wrong match with pre-claim revert and per-note exclusion list (`feat/match-details-and-unlink`)
-- [x] Add "Open Monarch" button in Home header and direct transaction link in Entry Detail (`feat/match-details-and-unlink`)
+- [x] Improve multi-match / tie UI details (`v1.0.1`)
+- [x] Show matched Monarch transaction details (account, exact amount, date, assigned category) with live refresh & backfill (`v1.0.1`)
+- [x] Dispute / unlink wrong match with pre-claim revert and per-note exclusion list (`v1.0.1`)
+- [x] Add "Open Monarch" button in Home header and direct transaction link in Entry Detail (`v1.0.1`)
+- [x] Display app version label on Home screen (`v1.0.1`)
 - [x] Fix `TM *TICKETMASTER` and `PREFIX *MERCHANT` normalization (`v1.0.0`, `40bc4e9`)
 - [x] Allow matching pending Monarch expense transactions (`v1.0.0`, `a11a885`)
 - [x] Enable Monarch `trusted_device: true` for long-lived sessions (`v1.0.0`, `b8d0f11`)

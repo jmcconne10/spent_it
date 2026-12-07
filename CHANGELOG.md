@@ -3,6 +3,18 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] (Build 2) — 2026-12-07
+
+### Added
+- **Matched Monarch transaction details:** Pulls `account { id displayName }` and `categoryName` from Monarch, displays exact `$amount` and `Account • Date` on matched Home cards, adds a **Matched in Monarch** summary card at the top of Entry Detail, live-refreshes linked details on open, and automatically backfills Build 1 matched entries on sync.
+- **Rich multi-match / tie picker:** Persists `tieCandidateIds` and pins a dedicated **Possible Matches** section at the top of Entry Detail showing merchant, exact amount, account, date, category, existing Monarch notes/tags, and pending/linked pills, with an expandable **Browse all transactions in window** list below.
+- **Dispute / Unlink (Wrong Match):** Reverts the linked Monarch transaction to its pre-claim state, saves the transaction ID on a per-note exclusion list (`excludedTransactionIds`, persisted in SQLite with automatic v1 schema migration), returns the note to `Waiting for match`, and immediately runs a sync while allowing manual override if re-selected later.
+- **Open Monarch links:** Adds a `Monarch ↗` button next to `Spent It` in the Home header (launching `monarchmoney://` on iPhone with fallback to `https://app.monarch.com/transactions`) and an `Open in Monarch ↗` direct transaction link (`https://app.monarch.com/transactions/<id>`) inside Entry Detail.
+- **In-app version indicator:** Displays `v1.0.1 (2)` directly underneath `Spent It` on the Home screen, verified in sync across `src/app/version.ts`, `package.json`, and `app.config.ts`.
+
+### Fixed
+- Guarded `refreshMatchedNote` against concurrent delete/unlink races and mid-edit category clobbering, and cleared stale cached category names when Monarch clears a category.
+
 ## [1.0.0] (Build 1) — 2026-12-06
 
 First production household release for iPhone (TestFlight).
