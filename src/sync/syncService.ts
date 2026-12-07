@@ -139,16 +139,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         : {}),
     });
 
-    const resolvedCategoryId = updatedTxn.categoryId ?? targetCategoryId;
-    const resolvedCategoryName =
-      (resolvedCategoryId
-        ? options?.categoryNameById?.get(resolvedCategoryId)
-        : null) ??
-      updatedTxn.categoryName ??
-      txn.categoryName ??
-      null;
-
-    const claim: PreClaimSnapshot = {
+    const baseClaim: PreClaimSnapshot = {
       monarchTransactionId: txn.id,
       originalCategoryId: txn.categoryId,
       originalNote: txn.notes,
@@ -157,14 +148,21 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       appliedNote,
       appliedTagId: tagId,
       claimedAt: now,
-      matchedMerchantName: updatedTxn.merchantName || txn.merchantName,
-      matchedAccountName: updatedTxn.accountName ?? txn.accountName ?? null,
-      matchedAmount: updatedTxn.amount,
-      matchedDate: updatedTxn.date,
-      matchedCategoryId: resolvedCategoryId,
-      matchedCategoryName: resolvedCategoryName,
-      matchedPending: updatedTxn.pending,
     };
+    const claim = applyFreshTransactionToClaim(
+      baseClaim,
+      {
+        ...updatedTxn,
+        merchantName: updatedTxn.merchantName || txn.merchantName,
+        accountName: updatedTxn.accountName ?? txn.accountName ?? null,
+        categoryId: updatedTxn.categoryId ?? targetCategoryId,
+        categoryName:
+          updatedTxn.categoryId === targetCategoryId
+            ? (updatedTxn.categoryName ?? null)
+            : null,
+      },
+      options?.categoryNameById
+    );
 
     const updated: PurchaseNote = {
       ...note,
@@ -475,10 +473,30 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             notes: combinedNote,
           }
         );
+        let categoryNameById: Map<string, string> | undefined;
+        if (nextCategoryId && nextCategoryId !== existing.primaryCategoryId) {
+          const cats = await monarch.getCategories().catch(() => []);
+          categoryNameById = new Map(cats.map((c) => [c.id, c.name]));
+        }
+        const effectiveCategoryId = nextCategoryId ?? updatedTxn.categoryId;
+        const effectiveCategoryName =
+          (effectiveCategoryId
+            ? categoryNameById?.get(effectiveCategoryId)
+            : null) ??
+          (updatedTxn.categoryId === effectiveCategoryId
+            ? (updatedTxn.categoryName ?? null)
+            : null);
         nextClaim = {
-          ...applyFreshTransactionToClaim(existing.claim, updatedTxn),
+          ...applyFreshTransactionToClaim(
+            existing.claim,
+            {
+              ...updatedTxn,
+              categoryId: effectiveCategoryId,
+              categoryName: effectiveCategoryName,
+            },
+            categoryNameById
+          ),
           appliedNote,
-          matchedCategoryId: nextCategoryId ?? updatedTxn.categoryId,
         };
       }
 
@@ -608,10 +626,20 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         return existing;
       }
 
-      const nextClaim = applyFreshTransactionToClaim(existing.claim, fresh);
+      // Re-read before saving so an in-flight delete/unlink/switch is never overwritten.
+      const latest = await repo.getById(noteId);
+      if (
+        !latest ||
+        latest.claim?.monarchTransactionId !==
+          existing.claim.monarchTransactionId
+      ) {
+        return latest ?? existing;
+      }
+
+      const nextClaim = applyFreshTransactionToClaim(latest.claim, fresh);
       const updated: PurchaseNote = {
-        ...existing,
-        primaryCategoryId: fresh.categoryId ?? existing.primaryCategoryId,
+        ...latest,
+        primaryCategoryId: fresh.categoryId,
         claim: nextClaim,
         updatedAt: now,
       };
@@ -637,17 +665,15 @@ function applyFreshTransactionToClaim(
   txn: MonarchTransaction,
   categoryNameById?: Map<string, string>
 ): PreClaimSnapshot {
-  const categoryId = txn.categoryId ?? claim.matchedCategoryId ?? null;
-  const categoryName =
-    txn.categoryName ??
-    (categoryId ? categoryNameById?.get(categoryId) : null) ??
-    claim.matchedCategoryName ??
-    null;
+  const categoryId = txn.categoryId;
+  const categoryName = categoryId
+    ? (categoryNameById?.get(categoryId) ?? txn.categoryName ?? null)
+    : null;
 
   return {
     ...claim,
     matchedMerchantName: txn.merchantName || claim.matchedMerchantName,
-    matchedAccountName: txn.accountName ?? claim.matchedAccountName ?? null,
+    matchedAccountName: txn.accountName ?? null,
     matchedAmount: txn.amount,
     matchedDate: txn.date,
     matchedCategoryId: categoryId,

@@ -697,5 +697,29 @@ describe("SyncService", () => {
     expect(refreshed.claim?.matchedAmount).toBe(-62.0);
     expect(refreshed.claim?.matchedCategoryName).toBe("Sporting Goods");
     expect(refreshed.primaryCategoryId).toBe("cat-sporting");
+
+    // Clearing category to null in Monarch clears cached matchedCategoryId & matchedCategoryName
+    monarch.transactions.set("txn-legacy", {
+      ...monarch.transactions.get("txn-legacy")!,
+      categoryId: null,
+      categoryName: null,
+    });
+    const cleared = await sync.refreshMatchedNote(
+      "note-legacy",
+      "2026-12-06T11:05:00Z"
+    );
+    expect(cleared.claim?.matchedCategoryId).toBeNull();
+    expect(cleared.claim?.matchedCategoryName).toBeNull();
+    expect(cleared.primaryCategoryId).toBeNull();
+
+    // Concurrent delete while refreshMatchedNote is in flight must not resurrect the note
+    const originalGetTxn = monarch.client.getTransaction.bind(monarch.client);
+    monarch.client.getTransaction = async (id: string) => {
+      const txn = await originalGetTxn(id);
+      await repo.delete("note-legacy");
+      return txn;
+    };
+    await sync.refreshMatchedNote("note-legacy", "2026-12-06T11:10:00Z");
+    expect(await repo.getById("note-legacy")).toBeNull();
   });
 });

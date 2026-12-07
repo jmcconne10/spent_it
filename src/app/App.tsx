@@ -268,9 +268,12 @@ export function App() {
               void runFullSync(runtime, monarch);
             }}
             onRefreshMatched={async () => {
+              const noteId = selectedNote.id;
               const sync = runtime.createSync(monarch);
-              const refreshed = await sync.refreshMatchedNote(selectedNote.id);
-              setSelectedNote(refreshed);
+              const refreshed = await sync.refreshMatchedNote(noteId);
+              setSelectedNote((current) =>
+                current && current.id === noteId ? refreshed : current
+              );
               await reloadLocalState(runtime);
             }}
             onOpenMonarchTransaction={(txnId) => {

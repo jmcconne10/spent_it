@@ -5,8 +5,8 @@ import {
   MONARCH_WEB_TRANSACTIONS_URL,
   openMonarchApp,
   openMonarchTransaction,
-  partitionCandidateTransactions,
 } from "../monarchLinks.ts";
+import { partitionCandidateTransactions } from "../../matcher/candidates.ts";
 import type { MonarchTransaction } from "../../monarch/types.ts";
 
 function makeTxn(

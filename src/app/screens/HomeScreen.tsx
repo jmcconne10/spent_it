@@ -14,7 +14,7 @@ import type {
   PurchaseNote,
   SyncMetadata,
 } from "../../storage/types.ts";
-import { formatShortIsoDate } from "../monarchLinks.ts";
+import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface HomeScreenProps {

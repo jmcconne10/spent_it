@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { partitionCandidateTransactions } from "../../matcher/candidates.ts";
 import {
   MATCH_WINDOW_DAYS_BACK,
   MATCH_WINDOW_DAYS_FORWARD,
@@ -20,10 +21,7 @@ import type {
 } from "../../monarch/types.ts";
 import type { PurchaseNote } from "../../storage/types.ts";
 import type { EditNoteUpdates } from "../../sync/syncService.ts";
-import {
-  formatShortIsoDate,
-  partitionCandidateTransactions,
-} from "../monarchLinks.ts";
+import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface EntryDetailScreenProps {
@@ -73,13 +71,15 @@ export function EntryDetailScreen({
   const [candidateTxns, setCandidateTxns] = useState<MonarchTransaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const userEditedCategoryRef = useRef(false);
 
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
 
-  // Keep category selector aligned if live refresh updates primaryCategoryId
+  // Keep category selector aligned if live refresh updates primaryCategoryId,
+  // unless the user already picked a different category mid-edit.
   useEffect(() => {
-    if (note.primaryCategoryId) {
-      setCategoryId(note.primaryCategoryId);
+    if (!userEditedCategoryRef.current) {
+      setCategoryId(note.primaryCategoryId ?? "");
     }
   }, [note.primaryCategoryId]);
 
@@ -417,6 +417,11 @@ export function EntryDetailScreen({
 
             {loadingTxns ? (
               <ActivityIndicator style={{ marginVertical: spacing.sm }} />
+            ) : possibleMatches.length === 0 ? (
+              <Text style={styles.emptyTxns}>
+                Saved tie candidates were not found in this window — use Browse
+                All Transactions below to pick one manually.
+              </Text>
             ) : (
               <View style={styles.txnList}>
                 {possibleMatches.map((txn) => (
@@ -486,7 +491,10 @@ export function EntryDetailScreen({
                   styles.categoryRow,
                   selected && styles.categoryRowSelected,
                 ]}
-                onPress={() => setCategoryId(cat.id)}
+                onPress={() => {
+                  userEditedCategoryRef.current = true;
+                  setCategoryId(cat.id);
+                }}
               >
                 <Text
                   style={[
@@ -530,7 +538,8 @@ export function EntryDetailScreen({
           </Text>
         </Pressable>
 
-        {showTxnPicker ? (
+        {showTxnPicker &&
+        (note.status !== "matched_tie" || showAllWindowTxns) ? (
           <View style={styles.txnList}>
             {loadingTxns ? (
               <ActivityIndicator />
@@ -538,9 +547,32 @@ export function EntryDetailScreen({
               <Text style={styles.emptyTxns}>
                 No transactions found in the 7-day back / 10-day forward window.
               </Text>
+            ) : note.status === "matched_tie" ? (
+              otherTransactions.length === 0 ? (
+                <Text style={styles.emptyTxns}>
+                  No other transactions found in the 7-day back / 10-day forward
+                  window.
+                </Text>
+              ) : (
+                <>
+                  <Text style={styles.txnSubheading}>
+                    Other Transactions in Window ({otherTransactions.length})
+                  </Text>
+                  {otherTransactions.map((txn) => (
+                    <CandidateTransactionCard
+                      key={txn.id}
+                      txn={txn}
+                      categoryNameById={categoryNameById}
+                      isLinked={note.claim?.monarchTransactionId === txn.id}
+                      disabled={saving}
+                      onSelect={() => void handleSelectCandidate(txn.id)}
+                    />
+                  ))}
+                </>
+              )
             ) : (
               <>
-                {note.status !== "matched_tie" && possibleMatches.length > 0 ? (
+                {possibleMatches.length > 0 ? (
                   <>
                     <Text style={styles.txnSubheading}>
                       Possible Matches ({possibleMatches.length})
@@ -558,24 +590,25 @@ export function EntryDetailScreen({
                   </>
                 ) : null}
 
-                {note.status !== "matched_tie" &&
-                otherTransactions.length > 0 &&
-                !showAllWindowTxns ? (
+                {otherTransactions.length > 0 && !showAllWindowTxns ? (
                   <Pressable
                     style={styles.browseAllToggle}
                     onPress={() => setShowAllWindowTxns(true)}
                   >
                     <Text style={styles.browseAllText}>
-                      Browse all transactions in window ({otherTransactions.length})
+                      Browse all transactions in window (
+                      {otherTransactions.length})
                     </Text>
                   </Pressable>
                 ) : null}
 
-                {showAllWindowTxns || possibleMatches.length === 0 ? (
+                {(showAllWindowTxns || possibleMatches.length === 0) &&
+                otherTransactions.length > 0 ? (
                   <>
                     {possibleMatches.length > 0 ? (
                       <Text style={styles.txnSubheading}>
-                        Other Transactions in Window ({otherTransactions.length})
+                        Other Transactions in Window ({otherTransactions.length}
+                        )
                       </Text>
                     ) : null}
                     {otherTransactions.map((txn) => (
