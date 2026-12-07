@@ -7,6 +7,7 @@ Tell the agent *"add X to TODO"* or *"triage TODO"* anytime to log or work throu
 <!-- Add live-testing bugs here with: [ ] Short title — what happened, expected behavior, device/build -->
 
 ## Polish & v1.x Improvements
+- [ ] **Improve multi-match / tie UI details** — when 2 or more Monarch transactions could match a Spent It entry (ties or manual transaction picker), show richer info to distinguish them (e.g., merchant name, exact amount, date, account/card, current Monarch category, existing notes/tags, pending status, and highlight the top tie candidates at the top of the list).
 - [ ] **Customize base category guide** — tailor the starter `base-category-guide.md` to Joe & Robin's exact 44 Monarch categories so on-device Apple Intelligence and Gemini pick categories even more accurately.
 
 ## Ops & Household Rollout
