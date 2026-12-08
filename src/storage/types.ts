@@ -78,6 +78,7 @@ export interface NoteRepository {
   save(note: PurchaseNote): Promise<void>;
   delete(id: string): Promise<void>;
   listByStatuses(statuses: NoteStatus[]): Promise<PurchaseNote[]>;
+  listAll(): Promise<PurchaseNote[]>;
   getHomeSections(todayIsoDate: string): Promise<HomeSections>;
   getSyncMetadata(): Promise<SyncMetadata>;
   setSyncMetadata(meta: SyncMetadata): Promise<void>;
