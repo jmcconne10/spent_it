@@ -38,10 +38,13 @@ export interface MonarchTransaction {
   date: string;
   amount: number;
   pending: boolean;
+  isRecurring?: boolean;
   accountName?: string | null;
   merchantName: string;
   categoryId: string | null;
   categoryName?: string | null;
+  categoryGroupName?: string | null;
+  categoryGroupType?: string | null;
   notes: string;
   tags: MonarchTag[];
   needsReview: boolean;

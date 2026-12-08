@@ -151,11 +151,16 @@ describe("MonarchClient read operations", () => {
                 date: "2026-12-05",
                 amount: -52.47,
                 pending: false,
+                isRecurring: true,
                 notes: "Existing memo",
                 needsReview: false,
                 account: { id: "acc-1", displayName: "Chase Sapphire" },
                 merchant: { id: "m-1", name: "WM SUPERCENTER #1234" },
-                category: { id: "cat-2", name: "Sporting Goods" },
+                category: {
+                  id: "cat-2",
+                  name: "Sporting Goods",
+                  group: { id: "grp-1", name: "Shopping", type: "expense" },
+                },
                 tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
               },
               {
@@ -163,6 +168,7 @@ describe("MonarchClient read operations", () => {
                 date: "2026-12-06",
                 amount: -18.0,
                 pending: true,
+                isRecurring: false,
                 notes: null,
                 needsReview: true,
                 account: null,
@@ -188,6 +194,7 @@ describe("MonarchClient read operations", () => {
     });
 
     expect(sentQuery).toContain("displayName");
+    expect(sentQuery).toContain("isRecurring");
     expect(sentVariables).toMatchObject({
       offset: 0,
       filters: {
@@ -201,10 +208,13 @@ describe("MonarchClient read operations", () => {
         date: "2026-12-05",
         amount: -52.47,
         pending: false,
+        isRecurring: true,
         accountName: "Chase Sapphire",
         merchantName: "WM SUPERCENTER #1234",
         categoryId: "cat-2",
         categoryName: "Sporting Goods",
+        categoryGroupName: "Shopping",
+        categoryGroupType: "expense",
         notes: "Existing memo",
         tags: [{ id: "tag-1", name: "Robin's note", color: "#4A90D9" }],
         needsReview: false,
@@ -214,10 +224,13 @@ describe("MonarchClient read operations", () => {
         date: "2026-12-06",
         amount: -18.0,
         pending: true,
+        isRecurring: false,
         accountName: null,
         merchantName: "",
         categoryId: null,
         categoryName: null,
+        categoryGroupName: null,
+        categoryGroupType: null,
         notes: "",
         tags: [],
         needsReview: true,
