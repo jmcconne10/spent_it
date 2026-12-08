@@ -1,9 +1,19 @@
 import { formatShortIsoDate } from "../app/formatDate.ts";
-import type { PurchaseNote, SqlExecutor } from "../storage/types.ts";
+import type { MonarchClient } from "../monarch/types.ts";
+import type {
+  NoteRepository,
+  PurchaseNote,
+  SqlExecutor,
+} from "../storage/types.ts";
 import {
+  buildMonthRecap,
+  computeClearMonth,
   DEFAULT_MOTIVATION_SETTINGS,
   formatMonthName,
+  getMonthDateBounds,
+  getPreviousMonthKey,
 } from "./clearMonth.ts";
+import { computeNotedWeeks } from "./notedWeeks.ts";
 import type {
   ClearMonthSummary,
   MonthRecap,
@@ -222,4 +232,108 @@ export function buildWidgetSnapshot(
     hidePercent: params.clearMonth ? params.clearMonth.hidePercent : true,
     lastMatchLine,
   };
+}
+
+export function getLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export interface RefreshMotivationParams {
+  monarch: Pick<MonarchClient, "getTransactions">;
+  repo: Pick<NoteRepository, "listAll">;
+  motivationStore: MotivationStore;
+  syncWidgetSnapshot?: (snapshot: WidgetSnapshot) => Promise<void>;
+  overrideSettings?: MotivationSettings;
+  now?: Date;
+  onLog?: (message: string, level?: "info" | "warn" | "error") => void;
+}
+
+/**
+ * Refreshes the cached Clear Month summary (and previous-month recap when undismissed)
+ * from Monarch transactions and pushes a fresh WidgetSnapshot to the shared App Group.
+ */
+export async function refreshMotivationFromMonarch(
+  params: RefreshMotivationParams
+): Promise<ClearMonthSummary | null> {
+  const now = params.now ?? new Date();
+  const localDate = getLocalIsoDate(now);
+  const nowIso = now.toISOString();
+  const currentMonthKey = localDate.slice(0, 7);
+  const prevMonthKey = getPreviousMonthKey(currentMonthKey);
+
+  const [settings, allNotes, dismissedRecapMonth, cachedRecap] =
+    await Promise.all([
+      params.overrideSettings
+        ? Promise.resolve(params.overrideSettings)
+        : params.motivationStore.getSettings(),
+      params.repo.listAll(),
+      params.motivationStore.getLastDismissedRecapMonth(),
+      params.motivationStore.getCachedRecap(),
+    ]);
+
+  let summary: ClearMonthSummary | null = null;
+  try {
+    const currentBounds = getMonthDateBounds(currentMonthKey);
+    const currentTxns = await params.monarch.getTransactions({
+      startDate: currentBounds.startDate,
+      endDate: currentBounds.endDate,
+    });
+    const unmatchedNotes = allNotes.filter((n) => !n.claim);
+    summary = computeClearMonth({
+      monthKey: currentMonthKey,
+      nowIso,
+      transactions: currentTxns,
+      unmatchedNotes,
+      settings,
+    });
+    await params.motivationStore.saveCachedClearMonth(summary);
+
+    if (
+      dismissedRecapMonth !== prevMonthKey &&
+      cachedRecap?.monthKey !== prevMonthKey
+    ) {
+      const prevBounds = getMonthDateBounds(prevMonthKey);
+      const prevTxns = await params.monarch.getTransactions({
+        startDate: prevBounds.startDate,
+        endDate: prevBounds.endDate,
+      });
+      const prevSummary = computeClearMonth({
+        monthKey: prevMonthKey,
+        nowIso,
+        transactions: prevTxns,
+        unmatchedNotes,
+        settings,
+      });
+      if (prevSummary.notedCount > 0) {
+        await params.motivationStore.saveCachedRecap(
+          buildMonthRecap(prevSummary)
+        );
+      } else {
+        await params.motivationStore.saveCachedRecap(null);
+      }
+    }
+  } catch (err) {
+    params.onLog?.(
+      `Clear Month refresh skipped: ${err instanceof Error ? err.message : String(err)}`,
+      "warn"
+    );
+    summary = await params.motivationStore.getCachedClearMonth();
+  }
+
+  if (params.syncWidgetSnapshot) {
+    const weeksState = computeNotedWeeks(allNotes, localDate);
+    const snapshot = buildWidgetSnapshot({
+      nowIso,
+      settings,
+      weeksState,
+      clearMonth: summary,
+      notes: allNotes,
+    });
+    await params.syncWidgetSnapshot(snapshot).catch(() => {});
+  }
+
+  return summary;
 }

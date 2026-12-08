@@ -123,7 +123,17 @@ private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirs
 
   let isFirstOfWeek = snapshot.currentWeekKey != weekKey || !snapshot.currentWeekNoted
   if isFirstOfWeek {
-    snapshot.currentRun += 1
+    let weekFormatter = DateFormatter()
+    weekFormatter.dateFormat = "yyyy-MM-dd"
+    if let prevMonday = weekFormatter.date(from: snapshot.currentWeekKey),
+       let curMonday = weekFormatter.date(from: weekKey),
+       curMonday.timeIntervalSince(prevMonday) > (14 * 24 * 60 * 60)
+    {
+      // More than one quiet week elapsed since last recorded week; start fresh at 1.
+      snapshot.currentRun = 1
+    } else {
+      snapshot.currentRun += 1
+    }
     if snapshot.currentRun > snapshot.bestRun {
       snapshot.bestRun = snapshot.currentRun
     }

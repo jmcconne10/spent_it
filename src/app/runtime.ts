@@ -5,10 +5,16 @@ import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
 import {
   appleFoundationModelsBridge,
+  nativeFeedbackBridge,
   siriCaptureInboxBridge,
+  type NativeFeedbackBridge,
 } from "../../modules/spent-it-native/src/index.ts";
 import { createMonarchClient } from "../monarch/client.ts";
 import type { MonarchClient } from "../monarch/types.ts";
+import {
+  createMotivationStore,
+  type MotivationStore,
+} from "../motivation/motivationStore.ts";
 import {
   createAdaptiveNoteParser,
   type AdaptiveNoteParser,
@@ -37,6 +43,8 @@ export interface AppRuntime {
   sessionStore: SessionStore;
   biometrics: BiometricAuthAdapter;
   repo: NoteRepository;
+  motivationStore: MotivationStore;
+  feedback: NativeFeedbackBridge;
   guideStore: CategoryGuideStore;
   parser: AdaptiveNoteParser;
   createMonarch(token?: string): Promise<MonarchClient>;
@@ -84,10 +92,14 @@ async function initAppRuntime(): Promise<AppRuntime> {
   };
 
   const db = await SQLite.openDatabaseAsync("spent_it.db");
-  const repo = createNoteRepository(createExpoSqliteExecutor(db), {
+  const sqlExecutor = createExpoSqliteExecutor(db);
+  const repo = createNoteRepository(sqlExecutor, {
     generateId: () => Crypto.randomUUID(),
   });
   await repo.init();
+
+  const motivationStore = createMotivationStore(sqlExecutor);
+  await motivationStore.init();
 
   const guideFile = new File(Paths.document, "base-category-guide.md");
   const guideStore = createCategoryGuideStore({
@@ -117,6 +129,8 @@ async function initAppRuntime(): Promise<AppRuntime> {
     sessionStore,
     biometrics,
     repo,
+    motivationStore,
+    feedback: nativeFeedbackBridge,
     guideStore,
     parser,
     async createMonarch(token?: string): Promise<MonarchClient> {

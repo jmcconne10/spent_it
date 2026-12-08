@@ -5,7 +5,9 @@ import { DEFAULT_MOTIVATION_SETTINGS } from "../clearMonth.ts";
 import {
   buildWidgetSnapshot,
   createMotivationStore,
+  refreshMotivationFromMonarch,
 } from "../motivationStore.ts";
+import type { WidgetSnapshot } from "../types.ts";
 
 describe("MotivationStore (SQLite) & WidgetSnapshot", () => {
   it("persists settings, dismissed banners, recap dismissals, and cached Clear Month snapshot", async () => {
@@ -122,5 +124,96 @@ describe("MotivationStore (SQLite) & WidgetSnapshot", () => {
     expect(snapshot.currentRun).toBe(6);
     expect(snapshot.clearMonthPercent).toBe(70);
     expect(snapshot.lastMatchLine).toBe("Target · $49.82 · matched ✓");
+  });
+
+  it("refreshes Clear Month, generates previous-month recap, and pushes WidgetSnapshot; falls back on outage", async () => {
+    const sql = createNodeSqliteExecutor(":memory:");
+    const repo = createNoteRepository(sql);
+    await repo.init();
+    const store = createMotivationStore(sql);
+    await store.init();
+
+    await repo.createRawNote({
+      id: "n-1",
+      rawText: "Target $45 household",
+      capturedAt: "2026-12-07T15:00:00Z",
+    });
+
+    const syncedSnapshots: WidgetSnapshot[] = [];
+    const summary = await refreshMotivationFromMonarch({
+      now: new Date(2026, 11, 7, 12, 0, 0),
+      repo,
+      motivationStore: store,
+      syncWidgetSnapshot: async (snap) => {
+        syncedSnapshots.push(snap);
+      },
+      monarch: {
+        async getTransactions({ startDate }) {
+          if (startDate === "2026-12-01") {
+            return Array.from({ length: 5 }, (_, i) => ({
+              id: `dec-${i}`,
+              date: `2026-12-0${i + 1}`,
+              amount: -25,
+              merchantName: i === 0 ? "TARGET" : "Trader Joe's",
+              notes: "",
+              categoryId: "cat-1",
+              categoryName: "Shopping",
+              categoryGroupName: "Shopping",
+              categoryGroupType: "expense",
+              isRecurring: false,
+              pending: false,
+              needsReview: false,
+              tags:
+                i < 4 ? [{ id: "t1", name: "Robin's note", color: null }] : [],
+            }));
+          }
+          // Previous month (November 2026)
+          return [
+            {
+              id: "nov-1",
+              date: "2026-11-18",
+              amount: -64,
+              merchantName: "TARGET",
+              notes: "",
+              categoryId: "cat-1",
+              categoryName: "Shopping",
+              categoryGroupName: "Shopping",
+              categoryGroupType: "expense",
+              isRecurring: false,
+              pending: false,
+              needsReview: false,
+              tags: [{ id: "t1", name: "Joe's note", color: null }],
+            },
+          ];
+        },
+      },
+    });
+
+    expect(summary?.percent).toBe(80);
+    expect(summary?.isRingClosed).toBe(true);
+    expect(summary?.mysteryChargesSolved).toBe(1);
+
+    const recap = await store.getCachedRecap();
+    expect(recap?.monthKey).toBe("2026-11");
+    expect(recap?.purchasesExplained).toBe(1);
+    expect(recap?.mysteryChargesSolved).toBe(1);
+
+    expect(syncedSnapshots).toHaveLength(1);
+    expect(syncedSnapshots[0]?.clearMonthPercent).toBe(80);
+    expect(syncedSnapshots[0]?.currentRun).toBe(1);
+
+    // Outage keeps the cached Clear Month summary
+    const fallbackSummary = await refreshMotivationFromMonarch({
+      now: new Date(2026, 11, 8, 12, 0, 0),
+      repo,
+      motivationStore: store,
+      monarch: {
+        async getTransactions() {
+          throw new Error("Monarch unavailable");
+        },
+      },
+    });
+    expect(fallbackSummary?.percent).toBe(80);
+    expect(fallbackSummary?.monthKey).toBe("2026-12");
   });
 });

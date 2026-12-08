@@ -1,12 +1,19 @@
 import React, { useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
+import type {
+  MotivationSettings,
+  ThirtyDayMetrics,
+} from "../../motivation/types.ts";
 import type { ParserEngine } from "../../parser/types.ts";
 import type { LogEntry } from "../debugLog.ts";
 import { colors, radii, spacing } from "../theme.ts";
@@ -18,6 +25,9 @@ export interface SettingsScreenProps {
   activeEngine: ParserEngine;
   baseCategoryGuide: string;
   logs: LogEntry[];
+  motivationSettings: MotivationSettings;
+  onSaveMotivationSettings: (next: MotivationSettings) => Promise<void>;
+  onLoadThirtyDayMetrics: () => Promise<ThirtyDayMetrics>;
   onSaveTagOverride: (next: string | null) => Promise<void>;
   onImportBaseGuide: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -31,6 +41,9 @@ export function SettingsScreen({
   activeEngine,
   baseCategoryGuide,
   logs,
+  motivationSettings,
+  onSaveMotivationSettings,
+  onLoadThirtyDayMetrics,
   onSaveTagOverride,
   onImportBaseGuide,
   onSignOut,
@@ -38,6 +51,90 @@ export function SettingsScreen({
 }: SettingsScreenProps) {
   const [tagInput, setTagInput] = useState(tagOverride ?? "");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [targetInput, setTargetInput] = useState(
+    String(motivationSettings.clearMonthTargetPercent)
+  );
+  const [minAmountInput, setMinAmountInput] = useState(
+    String(motivationSettings.minEligibleAmount)
+  );
+  const [merchantInput, setMerchantInput] = useState("");
+  const [metricsExpanded, setMetricsExpanded] = useState(false);
+  const [metricsLoading, setMetricsLoading] = useState(false);
+  const [metrics, setMetrics] = useState<ThirtyDayMetrics | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
+
+  const loadMetrics = async () => {
+    setMetricsLoading(true);
+    setMetricsError(null);
+    try {
+      const loaded = await onLoadThirtyDayMetrics();
+      setMetrics(loaded);
+    } catch (err) {
+      setMetricsError(
+        err instanceof Error ? err.message : "Could not load metrics."
+      );
+    } finally {
+      setMetricsLoading(false);
+    }
+  };
+
+  const handleToggleMetrics = () => {
+    const next = !metricsExpanded;
+    setMetricsExpanded(next);
+    if (next && !metrics && !metricsLoading) {
+      void loadMetrics();
+    }
+  };
+
+  const handleSaveThresholds = async () => {
+    const parsedTarget = Number(targetInput.trim());
+    const parsedMin = Number(minAmountInput.trim());
+    const nextTarget =
+      Number.isFinite(parsedTarget) && parsedTarget >= 10 && parsedTarget <= 100
+        ? Math.round(parsedTarget)
+        : motivationSettings.clearMonthTargetPercent;
+    const nextMin =
+      Number.isFinite(parsedMin) && parsedMin >= 0
+        ? Math.round(parsedMin * 100) / 100
+        : motivationSettings.minEligibleAmount;
+    setTargetInput(String(nextTarget));
+    setMinAmountInput(String(nextMin));
+    await onSaveMotivationSettings({
+      ...motivationSettings,
+      clearMonthTargetPercent: nextTarget,
+      minEligibleAmount: nextMin,
+    });
+    setStatusMessage("Clear Month preferences saved.");
+  };
+
+  const handleAddExcludedMerchant = async () => {
+    const trimmed = merchantInput.trim();
+    if (!trimmed) {
+      return;
+    }
+    const exists = motivationSettings.excludedMerchants.some(
+      (m) => m.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (exists) {
+      setMerchantInput("");
+      return;
+    }
+    await onSaveMotivationSettings({
+      ...motivationSettings,
+      excludedMerchants: [...motivationSettings.excludedMerchants, trimmed],
+    });
+    setMerchantInput("");
+    setStatusMessage(`Excluded "${trimmed}" from Clear Month.`);
+  };
+
+  const handleRemoveExcludedMerchant = async (merchant: string) => {
+    await onSaveMotivationSettings({
+      ...motivationSettings,
+      excludedMerchants: motivationSettings.excludedMerchants.filter(
+        (m) => m !== merchant
+      ),
+    });
+  };
 
   return (
     <View style={styles.container}>
@@ -59,6 +156,121 @@ export function SettingsScreen({
               ? "Apple Intelligence (On-Device Foundation Models)"
               : "Gemini (Firebase AI Logic + App Check)"}
           </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Clear Month & Noted Weeks</Text>
+          <Text style={styles.helperText}>
+            The ring counts household card purchases noted by either of you.
+            Bills, subscriptions and transfers never count. Your weekly run
+            counts only your notes and stays on your phone.
+          </Text>
+
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleLabelBlock}>
+              <Text style={styles.toggleTitle}>Show weekly run</Text>
+              <Text style={styles.helperText}>
+                Turn off to show only the shared Clear Month ring.
+              </Text>
+            </View>
+            <Switch
+              value={motivationSettings.showWeeklyRun}
+              onValueChange={async (val) => {
+                await onSaveMotivationSettings({
+                  ...motivationSettings,
+                  showWeeklyRun: val,
+                });
+                setStatusMessage(
+                  val
+                    ? "Weekly run is now shown."
+                    : "Weekly run hidden. Keeping the shared ring."
+                );
+              }}
+            />
+          </View>
+
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleLabelBlock}>
+              <Text style={styles.toggleTitle}>
+                Include online orders (Amazon)
+              </Text>
+              <Text style={styles.helperText}>
+                Counts online retail purchases in the Clear Month ring.
+              </Text>
+            </View>
+            <Switch
+              value={motivationSettings.includeOnlineMerchants}
+              onValueChange={async (val) => {
+                await onSaveMotivationSettings({
+                  ...motivationSettings,
+                  includeOnlineMerchants: val,
+                });
+                setStatusMessage("Updated online orders setting.");
+              }}
+            />
+          </View>
+
+          <View style={styles.inlineFields}>
+            <View style={styles.halfField}>
+              <Text style={styles.subLabel}>Monthly goal (%)</Text>
+              <TextInput
+                style={styles.input}
+                value={targetInput}
+                onChangeText={setTargetInput}
+                keyboardType="number-pad"
+                placeholder="80"
+                placeholderTextColor={colors.textSecondary}
+              />
+            </View>
+            <View style={styles.halfField}>
+              <Text style={styles.subLabel}>Minimum purchase ($)</Text>
+              <TextInput
+                style={styles.input}
+                value={minAmountInput}
+                onChangeText={setMinAmountInput}
+                keyboardType="decimal-pad"
+                placeholder="5"
+                placeholderTextColor={colors.textSecondary}
+              />
+            </View>
+          </View>
+          <Pressable
+            style={styles.secondaryButton}
+            onPress={() => void handleSaveThresholds()}
+          >
+            <Text style={styles.secondaryButtonText}>Save Ring Goals</Text>
+          </Pressable>
+
+          <Text style={styles.subLabel}>Excluded merchants (never count)</Text>
+          <View style={styles.merchantInputRow}>
+            <TextInput
+              style={[styles.input, styles.merchantTextInput]}
+              value={merchantInput}
+              onChangeText={setMerchantInput}
+              placeholder="e.g. ComEd, State Farm"
+              placeholderTextColor={colors.textSecondary}
+              onSubmitEditing={() => void handleAddExcludedMerchant()}
+            />
+            <Pressable
+              style={styles.addChipButton}
+              onPress={() => void handleAddExcludedMerchant()}
+            >
+              <Text style={styles.addChipButtonText}>Add</Text>
+            </Pressable>
+          </View>
+          {motivationSettings.excludedMerchants.length > 0 ? (
+            <View style={styles.chipList}>
+              {motivationSettings.excludedMerchants.map((merchant) => (
+                <Pressable
+                  key={merchant}
+                  style={styles.chip}
+                  onPress={() => void handleRemoveExcludedMerchant(merchant)}
+                >
+                  <Text style={styles.chipText}>{merchant} ✕</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.card}>
@@ -116,6 +328,95 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.card}>
+          <Pressable
+            style={styles.collapsibleHeader}
+            onPress={handleToggleMetrics}
+          >
+            <Text style={styles.sectionLabel}>30-Day Habit Metrics</Text>
+            <Text style={styles.collapsibleChevron}>
+              {metricsExpanded ? "Hide" : "Show"}
+            </Text>
+          </Pressable>
+          {metricsExpanded ? (
+            <View style={styles.metricsBody}>
+              {metricsLoading ? (
+                <ActivityIndicator color={colors.accent} />
+              ) : metricsError ? (
+                <Text style={styles.helperText}>{metricsError}</Text>
+              ) : metrics ? (
+                <>
+                  <MetricRow
+                    label="Current month coverage"
+                    value={
+                      metrics.currentMonthCoveragePercent !== null
+                        ? `${metrics.currentMonthCoveragePercent}% (${metrics.currentMonthNoted}/${metrics.currentMonthEligible})`
+                        : "—"
+                    }
+                  />
+                  <MetricRow
+                    label="Previous month coverage"
+                    value={
+                      metrics.previousMonthCoveragePercent !== null
+                        ? `${metrics.previousMonthCoveragePercent}% (${metrics.previousMonthNoted}/${metrics.previousMonthEligible})`
+                        : "—"
+                    }
+                  />
+                  <MetricRow
+                    label="Coverage delta"
+                    value={
+                      metrics.coverageDeltaPoints !== null
+                        ? `${metrics.coverageDeltaPoints >= 0 ? "+" : ""}${metrics.coverageDeltaPoints} pts`
+                        : "—"
+                    }
+                  />
+                  <MetricRow
+                    label="Notes (weeks 1–2 vs 3–4)"
+                    value={`${metrics.notesWeeks1To2} → ${metrics.notesWeeks3To4}`}
+                  />
+                  <MetricRow
+                    label="Active weeks (last 4)"
+                    value={`${metrics.activeWeeksOutOf4} of 4`}
+                  />
+                  <MetricRow
+                    label="Same-day captures"
+                    value={
+                      metrics.sameDayCapturePercent !== null
+                        ? `${metrics.sameDayCapturePercent}% (${metrics.sameDayCaptureCount}/${metrics.matchedNoteCount})`
+                        : "—"
+                    }
+                  />
+                  <MetricRow
+                    label="Passes used this month"
+                    value={String(metrics.passesUsedThisMonth)}
+                  />
+                  <View style={styles.metricsActions}>
+                    <Pressable
+                      style={styles.secondaryButton}
+                      onPress={() => void loadMetrics()}
+                    >
+                      <Text style={styles.secondaryButtonText}>Refresh</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.primaryButton}
+                      onPress={() => {
+                        void Share.share({
+                          message: formatMetricsExport(metrics),
+                          title: "Spent It — 30-Day Habit Metrics",
+                        });
+                      }}
+                    >
+                      <Text style={styles.primaryButtonText}>
+                        Share / Export Metrics
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.card}>
           <Text style={styles.sectionLabel}>Recent Diagnostics Logs</Text>
           <View style={styles.guidePreview}>
             <Text style={styles.guideText}>
@@ -142,6 +443,45 @@ export function SettingsScreen({
       </ScrollView>
     </View>
   );
+}
+
+function MetricRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metricRow}>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+    </View>
+  );
+}
+
+function formatMetricsExport(metrics: ThirtyDayMetrics): string {
+  const lines = [
+    "Spent It — 30-Day Habit Metrics",
+    `Current month coverage: ${
+      metrics.currentMonthCoveragePercent !== null
+        ? `${metrics.currentMonthCoveragePercent}% (${metrics.currentMonthNoted}/${metrics.currentMonthEligible})`
+        : "n/a"
+    }`,
+    `Previous month coverage: ${
+      metrics.previousMonthCoveragePercent !== null
+        ? `${metrics.previousMonthCoveragePercent}% (${metrics.previousMonthNoted}/${metrics.previousMonthEligible})`
+        : "n/a"
+    }`,
+    `Coverage delta: ${
+      metrics.coverageDeltaPoints !== null
+        ? `${metrics.coverageDeltaPoints >= 0 ? "+" : ""}${metrics.coverageDeltaPoints} pts`
+        : "n/a"
+    }`,
+    `Personal notes (weeks 1-2 vs 3-4): ${metrics.notesWeeks1To2} vs ${metrics.notesWeeks3To4}`,
+    `Active weeks (last 4): ${metrics.activeWeeksOutOf4} of 4`,
+    `Same-day captures: ${
+      metrics.sameDayCapturePercent !== null
+        ? `${metrics.sameDayCapturePercent}% (${metrics.sameDayCaptureCount}/${metrics.matchedNoteCount})`
+        : "n/a"
+    }`,
+    `Passes used this month: ${metrics.passesUsedThisMonth}`,
+  ];
+  return lines.join("\n");
 }
 
 const styles = StyleSheet.create({
@@ -180,7 +520,107 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   valueText: { fontSize: 15, color: colors.textPrimary, fontWeight: "500" },
-  helperText: { fontSize: 13, color: colors.textSecondary },
+  helperText: { fontSize: 13, color: colors.textSecondary, lineHeight: 18 },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    marginTop: spacing.sm,
+  },
+  toggleLabelBlock: {
+    flex: 1,
+    gap: 2,
+  },
+  toggleTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: colors.textPrimary,
+  },
+  inlineFields: {
+    flexDirection: "row",
+    gap: spacing.sm,
+  },
+  halfField: {
+    flex: 1,
+  },
+  merchantInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  merchantTextInput: {
+    flex: 1,
+    marginTop: 0,
+  },
+  addChipButton: {
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+  },
+  addChipButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.textPrimary,
+  },
+  chipList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: spacing.xs,
+  },
+  chip: {
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: colors.textPrimary,
+  },
+  collapsibleHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  collapsibleChevron: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.accent,
+  },
+  metricsBody: {
+    marginTop: spacing.sm,
+    gap: 6,
+  },
+  metricRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 3,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  metricLabel: {
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  metricValue: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.textPrimary,
+  },
+  metricsActions: {
+    marginTop: spacing.sm,
+    gap: spacing.xs,
+  },
   input: {
     backgroundColor: colors.background,
     borderWidth: 1,
