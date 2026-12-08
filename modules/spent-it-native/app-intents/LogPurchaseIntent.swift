@@ -1,12 +1,19 @@
 import AppIntents
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
-/// Shared App Group inbox used by the Siri App Intent and the Expo app.
+/// Shared App Group inbox and widget snapshot used by the Siri App Intent, Expo app, and WidgetKit extension.
 private enum IntentAppGroup {
   static let identifier = "group.com.joemcconnell.spentit"
   static let inboxFolderName = "pending_captures"
+  static let widgetSnapshotFileName = "widget_state.json"
 
-  static func inboxDirectoryURL() throws -> URL {
+  static func containerURL() throws -> URL {
     guard
       let containerURL = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: identifier
@@ -18,8 +25,11 @@ private enum IntentAppGroup {
         userInfo: [NSLocalizedDescriptionKey: "App Group container unavailable."]
       )
     }
+    return containerURL
+  }
 
-    let inboxURL = containerURL.appendingPathComponent(inboxFolderName, isDirectory: true)
+  static func inboxDirectoryURL() throws -> URL {
+    let inboxURL = try containerURL().appendingPathComponent(inboxFolderName, isDirectory: true)
     if !FileManager.default.fileExists(atPath: inboxURL.path) {
       try FileManager.default.createDirectory(
         at: inboxURL,
@@ -27,6 +37,10 @@ private enum IntentAppGroup {
       )
     }
     return inboxURL
+  }
+
+  static func widgetSnapshotURL() throws -> URL {
+    return try containerURL().appendingPathComponent(widgetSnapshotFileName, isDirectory: false)
   }
 }
 
@@ -36,9 +50,103 @@ private struct IntentCapturePayload: Codable {
   let capturedAt: String
 }
 
+private struct SharedWidgetSnapshot: Codable {
+  var updatedAtIso: String
+  var asOfDateLabel: String
+  var monthKey: String
+  var monthLabel: String
+  var showWeeklyRun: Bool
+  var currentRun: Int
+  var bestRun: Int
+  var currentWeekKey: String
+  var currentWeekNoted: Bool
+  var clearMonthPercent: Int
+  var clearMonthTargetPercent: Int
+  var clearMonthNoted: Int
+  var clearMonthEligible: Int
+  var clearMonthClosed: Bool
+  var hidePercent: Bool
+  var lastMatchLine: String?
+}
+
+private func localMondayWeekKey(for date: Date) -> String {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = TimeZone.current
+  let weekday = calendar.component(.weekday, from: date) // 1=Sun, 2=Mon, ..., 7=Sat
+  let daysSinceMonday = weekday == 1 ? 6 : weekday - 2
+  let monday = calendar.date(byAdding: .day, value: -daysSinceMonday, to: date) ?? date
+  let formatter = DateFormatter()
+  formatter.calendar = calendar
+  formatter.timeZone = TimeZone.current
+  formatter.dateFormat = "yyyy-MM-dd"
+  return formatter.string(from: monday)
+}
+
+private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirstOfWeek: Bool, currentRun: Int, showWeeklyRun: Bool) {
+  let weekKey = localMondayWeekKey(for: now)
+  let monthKeyFormatter = DateFormatter()
+  monthKeyFormatter.dateFormat = "yyyy-MM"
+  let monthNameFormatter = DateFormatter()
+  monthNameFormatter.dateFormat = "MMMM"
+  let shortDateFormatter = DateFormatter()
+  shortDateFormatter.dateFormat = "MMM d"
+
+  guard let snapshotURL = try? IntentAppGroup.widgetSnapshotURL() else {
+    return (false, 1, true)
+  }
+
+  var snapshot: SharedWidgetSnapshot
+  if let existingData = try? Data(contentsOf: snapshotURL),
+     let decoded = try? JSONDecoder().decode(SharedWidgetSnapshot.self, from: existingData)
+  {
+    snapshot = decoded
+  } else {
+    snapshot = SharedWidgetSnapshot(
+      updatedAtIso: nowIso,
+      asOfDateLabel: shortDateFormatter.string(from: now),
+      monthKey: monthKeyFormatter.string(from: now),
+      monthLabel: monthNameFormatter.string(from: now),
+      showWeeklyRun: true,
+      currentRun: 0,
+      bestRun: 0,
+      currentWeekKey: weekKey,
+      currentWeekNoted: false,
+      clearMonthPercent: 0,
+      clearMonthTargetPercent: 80,
+      clearMonthNoted: 0,
+      clearMonthEligible: 0,
+      clearMonthClosed: false,
+      hidePercent: true,
+      lastMatchLine: nil
+    )
+  }
+
+  let isFirstOfWeek = snapshot.currentWeekKey != weekKey || !snapshot.currentWeekNoted
+  if isFirstOfWeek {
+    snapshot.currentRun += 1
+    if snapshot.currentRun > snapshot.bestRun {
+      snapshot.bestRun = snapshot.currentRun
+    }
+    snapshot.currentWeekKey = weekKey
+    snapshot.currentWeekNoted = true
+    snapshot.updatedAtIso = nowIso
+
+    if let encoded = try? JSONEncoder().encode(snapshot) {
+      try? encoded.write(to: snapshotURL, options: .atomic)
+    }
+    #if canImport(WidgetKit)
+    if #available(iOS 14.0, *) {
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+    #endif
+  }
+
+  return (isFirstOfWeek, snapshot.currentRun, snapshot.showWeeklyRun)
+}
+
 /// Siri App Intent: "Hey Siri, log it in Spent It" / "Hey Siri, log a purchase in Spent It".
 /// Saves raw spoken text immediately to the shared App Group inbox without
-/// opening the app or requiring Face ID, so Robin gets an instant "Saved."
+/// opening the app or requiring Face ID, updates the widget run immediately, and returns a calm confirmation.
 @available(iOS 16.0, *)
 struct LogPurchaseIntent: AppIntent {
   static let title: LocalizedStringResource = "Log a Purchase"
@@ -60,14 +168,16 @@ struct LogPurchaseIntent: AppIntent {
       return .result(dialog: "Nothing was saved.")
     }
 
+    let now = Date()
     let id = UUID().uuidString.lowercased()
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let nowIso = formatter.string(from: now)
 
     let payload = IntentCapturePayload(
       id: id,
       rawText: trimmed,
-      capturedAt: formatter.string(from: Date())
+      capturedAt: nowIso
     )
 
     let inboxURL = try IntentAppGroup.inboxDirectoryURL()
@@ -75,7 +185,21 @@ struct LogPurchaseIntent: AppIntent {
     let data = try JSONEncoder().encode(payload)
     try data.write(to: fileURL, options: .atomic)
 
-    return .result(dialog: "Saved.")
+    let captureUpdate = updateWidgetSnapshotOnCapture(now: now, nowIso: nowIso)
+
+    #if canImport(UIKit)
+    await MainActor.run {
+      let generator = UINotificationFeedbackGenerator()
+      generator.prepare()
+      generator.notificationOccurred(.success)
+    }
+    #endif
+
+    if captureUpdate.isFirstOfWeek && captureUpdate.showWeeklyRun && captureUpdate.currentRun > 0 {
+      let unit = captureUpdate.currentRun == 1 ? "week" : "weeks"
+      return .result(dialog: "Noted · \(captureUpdate.currentRun) \(unit) running")
+    }
+    return .result(dialog: "Noted")
   }
 }
 

@@ -57,6 +57,7 @@ const config: ExpoConfig = {
     ],
     "expo-background-task",
     "./plugins/withSpentItAppIntents.cjs",
+    "./plugins/withSpentItWidgets.cjs",
     ...(hasGoogleServices
       ? ["@react-native-firebase/app", "@react-native-firebase/app-check"]
       : []),

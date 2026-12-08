@@ -3,6 +3,7 @@ import type {
   CaptureInboxBridge,
   CapturedNoteRecord,
 } from "../../../src/app/captureInbox.ts";
+import type { WidgetSnapshot } from "../../../src/motivation/types.ts";
 import type { AppleFoundationModelsBridge } from "../../../src/parser/apple.ts";
 
 interface SpentItNativeModuleShape {
@@ -10,6 +11,8 @@ interface SpentItNativeModuleShape {
   generatePurchaseJson(prompt: string): Promise<string>;
   listPendingCaptures(): Promise<CapturedNoteRecord[]>;
   acknowledgeCapture(id: string): Promise<void>;
+  triggerSuccessHaptic(): Promise<void>;
+  writeWidgetSnapshot(json: string): Promise<void>;
 }
 
 const nativeModule =
@@ -42,5 +45,25 @@ export const siriCaptureInboxBridge: CaptureInboxBridge = {
       return;
     }
     await nativeModule.acknowledgeCapture(id);
+  },
+};
+
+export interface NativeFeedbackBridge {
+  triggerSuccessHaptic(): Promise<void>;
+  syncWidgetSnapshot(snapshot: WidgetSnapshot): Promise<void>;
+}
+
+export const nativeFeedbackBridge: NativeFeedbackBridge = {
+  async triggerSuccessHaptic(): Promise<void> {
+    if (!nativeModule?.triggerSuccessHaptic) {
+      return;
+    }
+    await nativeModule.triggerSuccessHaptic();
+  },
+  async syncWidgetSnapshot(snapshot: WidgetSnapshot): Promise<void> {
+    if (!nativeModule?.writeWidgetSnapshot) {
+      return;
+    }
+    await nativeModule.writeWidgetSnapshot(JSON.stringify(snapshot));
   },
 };
