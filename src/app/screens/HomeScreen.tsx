@@ -22,10 +22,12 @@ import type {
 import { ClearMonthCard } from "../components/ClearMonthCard.tsx";
 import { NoteCard } from "../components/NoteCard.tsx";
 import { colors, radii, spacing } from "../theme.ts";
+import { getStatusBucket } from "../transactionFilters.ts";
 import { APP_VERSION_LABEL } from "../version.ts";
 
 export interface HomeScreenProps {
   sections: HomeSections;
+  waitingNotes: PurchaseNote[];
   totalNotesCount: number;
   categories: MonarchCategory[];
   syncMetadata: SyncMetadata;
@@ -50,6 +52,7 @@ export interface HomeScreenProps {
 
 export function HomeScreen({
   sections,
+  waitingNotes,
   totalNotesCount,
   categories,
   syncMetadata,
@@ -77,6 +80,10 @@ export function HomeScreen({
   );
 
   const hasAnyNotes = totalNotesCount > 0;
+  const todayMatched = useMemo(
+    () => sections.today.filter((n) => getStatusBucket(n.status) !== "waiting"),
+    [sections.today]
+  );
 
   return (
     <View style={styles.container}>
@@ -156,10 +163,19 @@ export function HomeScreen({
           </View>
         ) : null}
 
-        {sections.today.length > 0 ? (
+        {waitingNotes.length > 0 ? (
+          <SectionBlock
+            title="Waiting for Match"
+            notes={waitingNotes}
+            categoryNameById={categoryNameById}
+            onSelectNote={onSelectNote}
+          />
+        ) : null}
+
+        {todayMatched.length > 0 ? (
           <SectionBlock
             title="Today"
-            notes={sections.today}
+            notes={todayMatched}
             categoryNameById={categoryNameById}
             onSelectNote={onSelectNote}
           />

@@ -54,7 +54,10 @@ import { QuickAddScreen } from "./screens/QuickAddScreen.tsx";
 import { SettingsScreen } from "./screens/SettingsScreen.tsx";
 import { TransactionsScreen } from "./screens/TransactionsScreen.tsx";
 import { colors } from "./theme.ts";
-import type { TransactionFilterState } from "./transactionFilters.ts";
+import {
+  getStatusBucket,
+  type TransactionFilterState,
+} from "./transactionFilters.ts";
 
 type OverlayScreen =
   | { name: "detail"; noteId: string }
@@ -512,6 +515,9 @@ export function App() {
               ) : (
                 <HomeScreen
                   sections={sections}
+                  waitingNotes={allNotes
+                    .filter((n) => getStatusBucket(n.status) === "waiting")
+                    .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))}
                   totalNotesCount={allNotes.length}
                   categories={categories}
                   syncMetadata={syncMetadata}
