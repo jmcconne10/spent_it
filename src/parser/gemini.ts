@@ -58,6 +58,7 @@ export function createGeminiNoteParser(
 
       return validateParsedPurchase({
         rawModelOutput: rawJson,
+        rawText: input.rawText,
         capturedAt: input.capturedAt,
         categories: input.categories,
         engine: "gemini",

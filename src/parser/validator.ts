@@ -1,4 +1,5 @@
 import type { MonarchCategory } from "../monarch/types.ts";
+import { detectExplicitCategory } from "./explicitCategory.ts";
 import type {
   ParsedPurchasePart,
   ParseResult,
@@ -7,6 +8,7 @@ import type {
 
 export interface ValidateParsedPurchaseParams {
   rawModelOutput: unknown;
+  rawText?: string;
   capturedAt: string;
   categories: MonarchCategory[];
   engine: ParserEngine;
@@ -112,7 +114,16 @@ export function validateParsedPurchase(
   }
 
   const primaryPart = selectPrimaryPart(parts);
-  const primaryCategoryId = primaryPart.categoryId;
+  let primaryCategoryId = primaryPart.categoryId;
+
+  const explicitCategory = params.rawText
+    ? detectExplicitCategory(params.rawText, categories)
+    : null;
+  if (explicitCategory && primaryCategoryId !== explicitCategory.id) {
+    primaryCategoryId = explicitCategory.id;
+    primaryPart.categoryId = explicitCategory.id;
+  }
+
   const rawNote =
     typeof parsedObject.conciseNote === "string"
       ? parsedObject.conciseNote.trim()
