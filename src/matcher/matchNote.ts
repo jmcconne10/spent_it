@@ -83,7 +83,7 @@ export function matchNote(
         continue;
       }
       const totalScore =
-        0.5 * storeScore + 0.35 * amountScore + 0.15 * dateScore;
+        0.45 * storeScore + 0.45 * amountScore + 0.1 * dateScore;
       scored.push({ txn, score: totalScore });
     } else {
       const totalScore = 0.7 * storeScore + 0.3 * dateScore;
@@ -133,7 +133,7 @@ function isAmountNearExact(spokenAmount: number, txnAmount: number): boolean {
 function scoreAmount(spokenAmount: number, txnAmount: number): number | null {
   const actual = Math.abs(txnAmount);
   const diff = Math.abs(actual - spokenAmount);
-  const tolerance = Math.max(spokenAmount * 0.25, 10);
+  const tolerance = Math.max(spokenAmount * 0.2, 5);
   if (diff > tolerance) {
     return null;
   }
