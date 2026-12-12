@@ -10,7 +10,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import type { MonarchCategory, MonarchClient } from "../monarch/types.ts";
+import type {
+  MonarchAccount,
+  MonarchCategory,
+  MonarchClient,
+} from "../monarch/types.ts";
 import {
   DEFAULT_MOTIVATION_SETTINGS,
   getMonthDateBounds,
@@ -84,6 +88,8 @@ export function App() {
     recent: [],
   });
   const [selectedNote, setSelectedNote] = useState<PurchaseNote | null>(null);
+  const [accounts, setAccounts] = useState<MonarchAccount[]>([]);
+  const [excludedAccountIds, setExcludedAccountIds] = useState<string[]>([]);
   const [categories, setCategories] = useState<MonarchCategory[]>([]);
   const [syncMetadata, setSyncMetadata] = useState<SyncMetadata>({
     lastSyncSucceededAt: null,
@@ -154,6 +160,7 @@ export function App() {
       nextMeta,
       nextGuide,
       nextOverride,
+      nextExcludedAccounts,
       engine,
       allNotes,
       nextSettings,
@@ -166,6 +173,7 @@ export function App() {
       rt.repo.getSyncMetadata(),
       rt.guideStore.getBaseGuide(),
       rt.sessionStore.getTagNameOverride(),
+      rt.sessionStore.getExcludedAccountIds(),
       rt.parser.getActiveEngine(),
       rt.repo.listAll(),
       rt.motivationStore.getSettings(),
@@ -197,6 +205,7 @@ export function App() {
     setSyncMetadata(nextMeta);
     setBaseGuide(nextGuide);
     setTagOverride(nextOverride);
+    setExcludedAccountIds(nextExcludedAccounts);
     setActiveEngine(engine);
     setMotivationSettings(nextSettings);
     setClearMonth(cachedClearMonth);
@@ -242,13 +251,23 @@ export function App() {
 
         if (result.ok) {
           try {
-            const [me, cats] = await Promise.all([
+            const [me, cats, accts] = await Promise.all([
               client.getMe(),
               client.getCategories(),
+              client.getAccounts().catch((err) => {
+                appLog(
+                  `Accounts fetch skipped: ${err instanceof Error ? err.message : String(err)}`,
+                  "warn"
+                );
+                return null;
+              }),
             ]);
             setUserEmail(me.email);
             setDefaultTagName(`${me.firstName}'s note`);
             setCategories(cats);
+            if (accts) {
+              setAccounts(accts);
+            }
           } catch {
             // Keep existing cached metadata on transient follow-up fetch errors.
           }
@@ -398,6 +417,7 @@ export function App() {
           <EntryDetailScreen
             note={selectedNote}
             categories={categories}
+            excludedAccountIds={excludedAccountIds}
             monarch={monarch}
             onSaveEdits={async (updates) => {
               const sync = runtime.createSync(monarch);
@@ -472,6 +492,13 @@ export function App() {
                   baseCategoryGuide={baseGuide}
                   logs={getAppLogs()}
                   motivationSettings={motivationSettings}
+                  accounts={accounts}
+                  excludedAccountIds={excludedAccountIds}
+                  onSaveExcludedAccountIds={async (next) => {
+                    await runtime.sessionStore.setExcludedAccountIds(next);
+                    setExcludedAccountIds(next);
+                    void runFullSync(runtime, monarch);
+                  }}
                   onSaveMotivationSettings={async (next) => {
                     await runtime.motivationStore.saveSettings(next);
                     setMotivationSettings(next);

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,7 @@ import { colors, radii, spacing } from "../theme.ts";
 export interface EntryDetailScreenProps {
   note: PurchaseNote;
   categories: MonarchCategory[];
+  excludedAccountIds?: ReadonlyArray<string>;
   monarch: MonarchClient;
   onSaveEdits: (updates: EditNoteUpdates) => Promise<void>;
   onConfirmTie: () => Promise<void>;
@@ -41,6 +42,7 @@ export interface EntryDetailScreenProps {
 export function EntryDetailScreen({
   note,
   categories,
+  excludedAccountIds = [],
   monarch,
   onSaveEdits,
   onConfirmTie,
@@ -68,6 +70,7 @@ export function EntryDetailScreen({
   const [showAllWindowTxns, setShowAllWindowTxns] = useState(
     note.status === "never_matched"
   );
+  const [showExcludedAccounts, setShowExcludedAccounts] = useState(false);
   const [candidateTxns, setCandidateTxns] = useState<MonarchTransaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,8 +247,53 @@ export function EntryDetailScreen({
     );
   }
 
+  const excludedAccountSet = useMemo(
+    () => new Set(excludedAccountIds),
+    [excludedAccountIds]
+  );
+  const tieIdSet = useMemo(
+    () => new Set(note.tieCandidateIds),
+    [note.tieCandidateIds]
+  );
+
+  const excludedTxnCount = useMemo(
+    () =>
+      candidateTxns.filter(
+        (txn) =>
+          Boolean(txn.accountId) &&
+          excludedAccountSet.has(txn.accountId!) &&
+          txn.id !== note.claim?.monarchTransactionId &&
+          !tieIdSet.has(txn.id)
+      ).length,
+    [
+      candidateTxns,
+      excludedAccountSet,
+      note.claim?.monarchTransactionId,
+      tieIdSet,
+    ]
+  );
+
+  const visibleCandidateTxns = useMemo(() => {
+    if (showExcludedAccounts || excludedAccountSet.size === 0) {
+      return candidateTxns;
+    }
+    return candidateTxns.filter(
+      (txn) =>
+        !txn.accountId ||
+        !excludedAccountSet.has(txn.accountId) ||
+        txn.id === note.claim?.monarchTransactionId ||
+        tieIdSet.has(txn.id)
+    );
+  }, [
+    candidateTxns,
+    excludedAccountSet,
+    note.claim?.monarchTransactionId,
+    showExcludedAccounts,
+    tieIdSet,
+  ]);
+
   const { possibleMatches, otherTransactions } = partitionCandidateTransactions({
-    transactions: candidateTxns,
+    transactions: visibleCandidateTxns,
     tieCandidateIds: note.tieCandidateIds,
     linkedTransactionId: note.claim?.monarchTransactionId,
     store: note.store,
@@ -541,9 +589,21 @@ export function EntryDetailScreen({
         {showTxnPicker &&
         (note.status !== "matched_tie" || showAllWindowTxns) ? (
           <View style={styles.txnList}>
+            {!loadingTxns && excludedTxnCount > 0 ? (
+              <Pressable
+                style={styles.excludedToggle}
+                onPress={() => setShowExcludedAccounts((prev) => !prev)}
+              >
+                <Text style={styles.excludedToggleText}>
+                  {showExcludedAccounts
+                    ? `Hide excluded accounts (${excludedTxnCount})`
+                    : `Show excluded accounts (${excludedTxnCount})`}
+                </Text>
+              </Pressable>
+            ) : null}
             {loadingTxns ? (
               <ActivityIndicator />
-            ) : candidateTxns.length === 0 ? (
+            ) : visibleCandidateTxns.length === 0 ? (
               <Text style={styles.emptyTxns}>
                 No transactions found in the 7-day back / 10-day forward window.
               </Text>
@@ -857,6 +917,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceMuted,
   },
   browseAllText: { color: colors.accent, fontWeight: "600", fontSize: 14 },
+  excludedToggle: {
+    alignSelf: "flex-start",
+    paddingVertical: 4,
+  },
+  excludedToggleText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.accent,
+  },
   monarchCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.md,
