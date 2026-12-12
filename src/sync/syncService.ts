@@ -24,6 +24,7 @@ export interface SyncServiceOptions {
   parser: NoteParser;
   getBaseCategoryGuide: () => Promise<string>;
   tagNameOverride?: () => Promise<string | null>;
+  getExcludedAccountIds?: () => Promise<string[]>;
   onLog?: (message: string, level?: "info" | "warn" | "error") => void;
 }
 
@@ -260,12 +261,18 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         const pendingMatch = await repo.listByStatuses(["parsed_pending_match"]);
         if (pendingMatch.length > 0) {
           const { startDate, endDate } = computeFetchDateBounds(pendingMatch);
-          const transactions = await monarch.getTransactions({
-            startDate,
-            endDate,
-          });
+          const [transactions, excludedAccountIds] = await Promise.all([
+            monarch.getTransactions({
+              startDate,
+              endDate,
+            }),
+            options.getExcludedAccountIds
+              ? options.getExcludedAccountIds()
+              : Promise.resolve([]),
+          ]);
+          const excludedAccountSet = new Set(excludedAccountIds);
           log(
-            `Matching ${pendingMatch.length} note(s) against ${transactions.length} Monarch txn(s) (${startDate}..${endDate}).`
+            `Matching ${pendingMatch.length} note(s) against ${transactions.length} Monarch txn(s) (${startDate}..${endDate}${excludedAccountIds.length > 0 ? `, ${excludedAccountIds.length} account(s) excluded` : ""}).`
           );
 
           let personTagId: string | null = null;
@@ -277,7 +284,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             }
             const anchorDate = note.purchasedAt ?? note.capturedAt;
             const availableTxns = transactions.filter(
-              (t) => !claimedIds.has(t.id)
+              (t) =>
+                !claimedIds.has(t.id) &&
+                (!t.accountId || !excludedAccountSet.has(t.accountId))
             );
             const match = matchNote(
               {
@@ -285,6 +294,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
                 approximateAmount: note.approximateAmount,
                 anchorDate,
                 excludedTransactionIds: note.excludedTransactionIds,
+                excludedAccountIds,
               },
               availableTxns
             );

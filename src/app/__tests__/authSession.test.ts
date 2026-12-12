@@ -52,6 +52,17 @@ describe("createSessionStore", () => {
     await store.setTagNameOverride("   ");
     expect(await store.getTagNameOverride()).toBeNull();
   });
+
+  it("persists, deduplicates, and clears per-phone excludedAccountIds", async () => {
+    const store = createSessionStore(createMemorySecureStore());
+    expect(await store.getExcludedAccountIds()).toEqual([]);
+
+    await store.setExcludedAccountIds(["acc-1", "acc-2", "acc-1", "  "]);
+    expect(await store.getExcludedAccountIds()).toEqual(["acc-1", "acc-2"]);
+
+    await store.setExcludedAccountIds([]);
+    expect(await store.getExcludedAccountIds()).toEqual([]);
+  });
 });
 
 describe("unlockWithBiometrics", () => {

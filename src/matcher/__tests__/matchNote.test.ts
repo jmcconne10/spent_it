@@ -394,4 +394,50 @@ describe("matchNote", () => {
     );
     expect(noOtherMatch).toEqual({ status: "no_match" });
   });
+
+  it("skips transactions from excludedAccountIds so solo cards on another spouse's account never match or cause ties", () => {
+    const robinAmazon = makeTxn({
+      id: "txn-robin-amz",
+      accountId: "acc-robin-amazon",
+      accountName: "Robin Amazon Visa",
+      merchantName: "AMZN MKTP US*1A2B",
+      amount: -48.0,
+      date: "2026-12-06",
+    });
+    const joeAmazon = makeTxn({
+      id: "txn-joe-amz",
+      accountId: "acc-joe-amazon",
+      accountName: "Joe Amazon Visa",
+      merchantName: "AMAZON.COM*9Z8Y",
+      amount: -48.25,
+      date: "2026-12-06",
+    });
+
+    // Without exclusion, two identical Amazon charges tie; with Robin's card excluded, Joe's matches cleanly
+    const result = matchNote(
+      {
+        store: "Amazon",
+        approximateAmount: 48,
+        anchorDate: "2026-12-06",
+        excludedAccountIds: ["acc-robin-amazon"],
+      },
+      [robinAmazon, joeAmazon]
+    );
+    expect(result.status).toBe("matched");
+    if (result.status === "matched") {
+      expect(result.transaction.id).toBe("txn-joe-amz");
+    }
+
+    // When only the excluded account has a matching transaction, returns no_match
+    const onlyExcluded = matchNote(
+      {
+        store: "Amazon",
+        approximateAmount: 48,
+        anchorDate: "2026-12-06",
+        excludedAccountIds: ["acc-robin-amazon"],
+      },
+      [robinAmazon]
+    );
+    expect(onlyExcluded).toEqual({ status: "no_match" });
+  });
 });
