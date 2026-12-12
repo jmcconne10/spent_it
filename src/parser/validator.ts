@@ -63,6 +63,9 @@ export function validateParsedPurchase(
   const categoryIdByLowerName = new Map(
     categories.map((c) => [c.name.trim().toLowerCase(), c.id])
   );
+  const explicitCategory = params.rawText
+    ? detectExplicitCategory(params.rawText, categories)
+    : null;
   const parts: ParsedPurchasePart[] = [];
 
   for (const rawPart of parsedObject.parts) {
@@ -81,11 +84,16 @@ export function validateParsedPurchase(
         : typeof partObj.categoryId === "string"
           ? partObj.categoryId.trim()
           : "";
-    const categoryId = resolveCategoryId(
+    const resolvedCategoryId = resolveCategoryId(
       rawCategory,
       validCategoryIds,
       categoryIdByLowerName
     );
+    const categoryId =
+      resolvedCategoryId ??
+      (parsedObject.parts.length === 1 && explicitCategory
+        ? explicitCategory.id
+        : null);
     if (!categoryId) {
       return {
         status: "needs_review",
@@ -116,12 +124,13 @@ export function validateParsedPurchase(
   const primaryPart = selectPrimaryPart(parts);
   let primaryCategoryId = primaryPart.categoryId;
 
-  const explicitCategory = params.rawText
-    ? detectExplicitCategory(params.rawText, categories)
-    : null;
   if (explicitCategory && primaryCategoryId !== explicitCategory.id) {
-    primaryCategoryId = explicitCategory.id;
-    primaryPart.categoryId = explicitCategory.id;
+    if (parts.length === 1) {
+      primaryCategoryId = explicitCategory.id;
+      primaryPart.categoryId = explicitCategory.id;
+    } else if (!parts.some((p) => p.categoryId === explicitCategory.id)) {
+      primaryCategoryId = explicitCategory.id;
+    }
   }
 
   const rawNote =

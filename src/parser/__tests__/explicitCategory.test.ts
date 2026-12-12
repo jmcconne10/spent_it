@@ -54,6 +54,19 @@ describe("detectExplicitCategory", () => {
         CATEGORIES
       )?.id
     ).toBe("cat-misc");
+
+    expect(
+      detectExplicitCategory("Target $40, under Christmas", CATEGORIES)?.id
+    ).toBe("cat-christmas");
+
+    expect(
+      detectExplicitCategory("Uber $28 budget:Travel and Vacation", CATEGORIES)
+        ?.id
+    ).toBe("cat-travel");
+
+    expect(
+      detectExplicitCategory("Chipotle $15 (put in misc)", CATEGORIES)?.id
+    ).toBe("cat-misc");
   });
 
   it("does not misfire on casual descriptions without an explicit category routing cue", () => {
@@ -69,8 +82,61 @@ describe("detectExplicitCategory", () => {
     ).toBeNull();
 
     expect(
+      detectExplicitCategory("Had to go to gas station $45", CATEGORIES)
+    ).toBeNull();
+
+    expect(
+      detectExplicitCategory("Budget groceries at Aldi $35", CATEGORIES)
+    ).toBeNull();
+
+    expect(
       detectExplicitCategory("Bought a shirt at Target for $20", CATEGORIES)
     ).toBeNull();
+  });
+
+  it("rescues an unrecognized shorthand model category (like 'Misc') and preserves split-note primary categories", () => {
+    // Model echoes "Misc" instead of "Miscellaneous" -> rescued by Layer 2 instead of needs_review
+    const rescued = validateParsedPurchase({
+      rawModelOutput: JSON.stringify({
+        store: "Chipotle",
+        approximateAmount: 16,
+        purchasedAt: null,
+        parts: [{ categoryName: "Misc", amount: 16, description: "Work lunch" }],
+        conciseNote: "Work lunch",
+      }),
+      rawText: "Chipotle $16 put in misc work lunch",
+      capturedAt: "2026-12-11T18:00:00Z",
+      categories: CATEGORIES,
+      engine: "apple",
+    });
+    expect(rescued.status).toBe("parsed");
+    if (rescued.status === "parsed") {
+      expect(rescued.purchase.primaryCategoryId).toBe("cat-misc");
+    }
+
+    // Split note where secondary part already has the explicit category -> does not clobber $80 Groceries
+    const split = validateParsedPurchase({
+      rawModelOutput: JSON.stringify({
+        store: "Target",
+        approximateAmount: 100,
+        purchasedAt: null,
+        parts: [
+          { categoryName: "Groceries", amount: 80, description: "Groceries" },
+          { categoryName: "Christmas", amount: 20, description: "Gift wrap" },
+        ],
+        conciseNote: "Groceries; also ~$20 gift wrap",
+      }),
+      rawText: "Target $100: $80 groceries, $20 gift wrap goes in Christmas",
+      capturedAt: "2026-12-11T18:00:00Z",
+      categories: CATEGORIES,
+      engine: "apple",
+    });
+    expect(split.status).toBe("parsed");
+    if (split.status === "parsed") {
+      expect(split.purchase.primaryCategoryId).toBe("cat-groceries");
+      expect(split.purchase.parts[0]?.categoryId).toBe("cat-groceries");
+      expect(split.purchase.parts[1]?.categoryId).toBe("cat-christmas");
+    }
   });
 
   it("overrides a misclassified LLM category in validateParsedPurchase, Apple parser, and Gemini parser", async () => {

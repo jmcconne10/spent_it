@@ -1,5 +1,7 @@
 import type { MonarchCategory } from "../monarch/types.ts";
 
+const BOUNDARY_AFTER = "(?=$|[^\\w&])";
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -48,7 +50,7 @@ function buildCategoryTerms(
 /**
  * Deterministically detects when the user explicitly commands Spent It to route a
  * purchase into a specific Monarch category/budget (e.g. "put in miscellaneous",
- * "categorize as Kids Clothing", "goes in Christmas", "budget: Travel").
+ * "categorize as Kids Clothing", "goes in Christmas", "budget: Travel", "under Gifts").
  *
  * Returns null for casual descriptions that do not contain an explicit routing cue.
  */
@@ -63,32 +65,45 @@ export function detectExplicitCategory(
 
   const terms = buildCategoryTerms(categories);
 
-  for (const { pattern, category } of terms) {
-    const routingPatterns = [
-      // "put [it/this] in/into/under/as/to [the] [category/budget] <Category>"
+  const cueBuilders: Array<(pattern: string) => RegExp> = [
+    // "put/categorize/file/log/mark/tag/count/assign [it/this] in/into/under/as/to [the] [category/budget] <Category>"
+    (p) =>
       new RegExp(
-        `\\b(?:put|file|place|move|count|log|mark|tag|categorize|categorise|classify|assign)\\s+(?:(?:it|this|that)\\s+)?(?:in|into|under|as|to)\\s+(?:the\\s+)?(?:(?:category|budget)\\s+(?:of\\s+)?)?${pattern}(?=$|[\\s,.;:!?])`,
+        `\\b(?:put|file|place|move|count|log|mark|tag|categorize|categorise|classify|assign)\\s+(?:(?:it|this|that)\\s+)?(?:in|into|under|as|to)\\s+(?:the\\s+)?(?:(?:category|budget)\\s+(?:of\\s+)?)?${p}${BOUNDARY_AFTER}`,
         "i"
       ),
-      // "goes/belongs in/into/under/to [the] <Category>"
+    // "goes/belongs in/into/under [the] <Category>" (excludes casual "go to the gym/gas station")
+    (p) =>
       new RegExp(
-        `\\b(?:goes|go|belongs?)\\s+(?:in|into|under|to)\\s+(?:the\\s+)?${pattern}(?=$|[\\s,.;:!?])`,
+        `\\b(?:goes|belongs?)\\s+(?:in|into|under)\\s+(?:the\\s+)?${p}${BOUNDARY_AFTER}`,
         "i"
       ),
-      // "category[:] [the] <Category>" / "budget[:] [the] <Category>"
+    // "category: <Category>" / "budget:<Category>" / "category is/as <Category>"
+    (p) =>
       new RegExp(
-        `\\b(?:category|budget)\\s*(?::|is|as)?\\s+(?:the\\s+)?${pattern}(?=$|[\\s,.;:!?])`,
+        `\\b(?:category|budget)(?:\\s*:\\s*|\\s+(?:is|as)\\s+)(?:the\\s+)?${p}${BOUNDARY_AFTER}`,
         "i"
       ),
-      // "in/under [the] <Category> budget/category"
+    // "in/into/under [the] <Category> budget/category"
+    (p) =>
       new RegExp(
-        `\\b(?:in|into|under)\\s+(?:the\\s+)?${pattern}\\s+(?:budget|category)\\b`,
+        `\\b(?:in|into|under)\\s+(?:the\\s+)?${p}\\s+(?:budget|category)\\b`,
         "i"
       ),
-    ];
+    // Clause-initial standalone "under [the] <Category>" (e.g. "Target $40, under Gifts")
+    (p) =>
+      new RegExp(
+        `(?:^|[,.;:!?-]\\s*)under\\s+(?:the\\s+)?${p}${BOUNDARY_AFTER}`,
+        "i"
+      ),
+  ];
 
-    if (routingPatterns.some((regex) => regex.test(text))) {
-      return category;
+  // Evaluate strongest explicit cues first, longest category term first within each cue
+  for (const buildRegex of cueBuilders) {
+    for (const { pattern, category } of terms) {
+      if (buildRegex(pattern).test(text)) {
+        return category;
+      }
     }
   }
 
