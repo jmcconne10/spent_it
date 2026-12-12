@@ -33,7 +33,10 @@ export interface SettingsScreenProps {
   motivationSettings: MotivationSettings;
   accounts: MonarchAccount[];
   excludedAccountIds: string[];
-  onSaveExcludedAccountIds: (next: string[]) => Promise<void>;
+  onToggleExcludedAccount: (
+    accountId: string,
+    enabled: boolean
+  ) => Promise<void>;
   onSaveMotivationSettings: (next: MotivationSettings) => Promise<void>;
   onLoadThirtyDayMetrics: () => Promise<ThirtyDayMetrics>;
   onSaveTagOverride: (next: string | null) => Promise<void>;
@@ -51,7 +54,7 @@ export function SettingsScreen({
   motivationSettings,
   accounts,
   excludedAccountIds,
-  onSaveExcludedAccountIds,
+  onToggleExcludedAccount,
   onSaveMotivationSettings,
   onLoadThirtyDayMetrics,
   onSaveTagOverride,
@@ -82,16 +85,22 @@ export function SettingsScreen({
     [excludedAccountIds]
   );
 
-  const handleToggleAccount = async (account: MonarchAccount, enabled: boolean) => {
-    const next = enabled
-      ? excludedAccountIds.filter((id) => id !== account.id)
-      : [...excludedAccountIds, account.id];
-    await onSaveExcludedAccountIds(next);
-    setStatusMessage(
-      enabled
-        ? `Enabled matching for ${account.displayName}.`
-        : `Excluded ${account.displayName} from matching on this phone.`
-    );
+  const handleToggleAccount = async (
+    account: MonarchAccount,
+    enabled: boolean
+  ) => {
+    try {
+      await onToggleExcludedAccount(account.id, enabled);
+      setStatusMessage(
+        enabled
+          ? `Enabled matching for ${account.displayName}.`
+          : `Excluded ${account.displayName} from matching on this phone.`
+      );
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : "Could not update account setting."
+      );
+    }
   };
 
   const loadMetrics = async () => {
@@ -198,28 +207,14 @@ export function SettingsScreen({
             </Text>
           ) : (
             <>
-              {spendingAccounts.map((acc) => {
-                const enabled = !excludedAccountSet.has(acc.id);
-                const subtitle = acc.subtypeDisplay ?? acc.typeDisplay;
-                return (
-                  <View key={acc.id} style={styles.toggleRow}>
-                    <View style={styles.toggleLabelBlock}>
-                      <Text style={styles.toggleTitle}>
-                        {formatAccountDisplayName(acc)}
-                      </Text>
-                      {subtitle ? (
-                        <Text style={styles.helperText}>{subtitle}</Text>
-                      ) : null}
-                    </View>
-                    <Switch
-                      value={enabled}
-                      onValueChange={(val) =>
-                        void handleToggleAccount(acc, val)
-                      }
-                    />
-                  </View>
-                );
-              })}
+              {spendingAccounts.map((acc) => (
+                <AccountToggleRow
+                  key={acc.id}
+                  account={acc}
+                  enabled={!excludedAccountSet.has(acc.id)}
+                  onToggle={(val) => void handleToggleAccount(acc, val)}
+                />
+              ))}
               {otherAccounts.length > 0 ? (
                 <>
                   <Pressable
@@ -233,30 +228,14 @@ export function SettingsScreen({
                     </Text>
                   </Pressable>
                   {showOtherAccounts
-                    ? otherAccounts.map((acc) => {
-                        const enabled = !excludedAccountSet.has(acc.id);
-                        const subtitle = acc.subtypeDisplay ?? acc.typeDisplay;
-                        return (
-                          <View key={acc.id} style={styles.toggleRow}>
-                            <View style={styles.toggleLabelBlock}>
-                              <Text style={styles.toggleTitle}>
-                                {formatAccountDisplayName(acc)}
-                              </Text>
-                              {subtitle ? (
-                                <Text style={styles.helperText}>
-                                  {subtitle}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Switch
-                              value={enabled}
-                              onValueChange={(val) =>
-                                void handleToggleAccount(acc, val)
-                              }
-                            />
-                          </View>
-                        );
-                      })
+                    ? otherAccounts.map((acc) => (
+                        <AccountToggleRow
+                          key={acc.id}
+                          account={acc}
+                          enabled={!excludedAccountSet.has(acc.id)}
+                          onToggle={(val) => void handleToggleAccount(acc, val)}
+                        />
+                      ))
                     : null}
                 </>
               ) : null}
@@ -533,6 +512,29 @@ export function SettingsScreen({
           <Text style={styles.signOutText}>Sign Out of Monarch</Text>
         </Pressable>
       </ScrollView>
+    </View>
+  );
+}
+
+function AccountToggleRow({
+  account,
+  enabled,
+  onToggle,
+}: {
+  account: MonarchAccount;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
+}) {
+  const subtitle = account.subtypeDisplay ?? account.typeDisplay;
+  return (
+    <View style={styles.toggleRow}>
+      <View style={styles.toggleLabelBlock}>
+        <Text style={styles.toggleTitle}>
+          {formatAccountDisplayName(account)}
+        </Text>
+        {subtitle ? <Text style={styles.helperText}>{subtitle}</Text> : null}
+      </View>
+      <Switch value={enabled} onValueChange={onToggle} />
     </View>
   );
 }

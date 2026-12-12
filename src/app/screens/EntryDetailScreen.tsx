@@ -39,10 +39,12 @@ export interface EntryDetailScreenProps {
   onBack: () => void;
 }
 
+const EMPTY_ACCOUNT_IDS: ReadonlyArray<string> = [];
+
 export function EntryDetailScreen({
   note,
   categories,
-  excludedAccountIds = [],
+  excludedAccountIds = EMPTY_ACCOUNT_IDS,
   monarch,
   onSaveEdits,
   onConfirmTie,
@@ -256,34 +258,29 @@ export function EntryDetailScreen({
     [note.tieCandidateIds]
   );
 
-  const excludedTxnCount = useMemo(
-    () =>
-      candidateTxns.filter(
-        (txn) =>
-          Boolean(txn.accountId) &&
-          excludedAccountSet.has(txn.accountId!) &&
-          txn.id !== note.claim?.monarchTransactionId &&
-          !tieIdSet.has(txn.id)
-      ).length,
-    [
-      candidateTxns,
-      excludedAccountSet,
-      note.claim?.monarchTransactionId,
-      tieIdSet,
-    ]
-  );
+  const { visibleCandidateTxns, excludedTxnCount } = useMemo(() => {
+    const visible: MonarchTransaction[] = [];
+    let excludedCount = 0;
 
-  const visibleCandidateTxns = useMemo(() => {
-    if (showExcludedAccounts || excludedAccountSet.size === 0) {
-      return candidateTxns;
+    for (const txn of candidateTxns) {
+      const isProtected =
+        txn.id === note.claim?.monarchTransactionId || tieIdSet.has(txn.id);
+      const isFromExcluded =
+        !isProtected &&
+        typeof txn.accountId === "string" &&
+        excludedAccountSet.has(txn.accountId);
+
+      if (isFromExcluded) {
+        excludedCount++;
+        if (showExcludedAccounts) {
+          visible.push(txn);
+        }
+      } else {
+        visible.push(txn);
+      }
     }
-    return candidateTxns.filter(
-      (txn) =>
-        !txn.accountId ||
-        !excludedAccountSet.has(txn.accountId) ||
-        txn.id === note.claim?.monarchTransactionId ||
-        tieIdSet.has(txn.id)
-    );
+
+    return { visibleCandidateTxns: visible, excludedTxnCount: excludedCount };
   }, [
     candidateTxns,
     excludedAccountSet,
@@ -592,7 +589,13 @@ export function EntryDetailScreen({
             {!loadingTxns && excludedTxnCount > 0 ? (
               <Pressable
                 style={styles.excludedToggle}
-                onPress={() => setShowExcludedAccounts((prev) => !prev)}
+                onPress={() => {
+                  const next = !showExcludedAccounts;
+                  setShowExcludedAccounts(next);
+                  if (next) {
+                    setShowAllWindowTxns(true);
+                  }
+                }}
               >
                 <Text style={styles.excludedToggleText}>
                   {showExcludedAccounts
@@ -605,7 +608,9 @@ export function EntryDetailScreen({
               <ActivityIndicator />
             ) : visibleCandidateTxns.length === 0 ? (
               <Text style={styles.emptyTxns}>
-                No transactions found in the 7-day back / 10-day forward window.
+                {excludedTxnCount > 0
+                  ? "All transactions in this window are from excluded accounts. Tap above to show them."
+                  : "No transactions found in the 7-day back / 10-day forward window."}
               </Text>
             ) : note.status === "matched_tie" ? (
               otherTransactions.length === 0 ? (

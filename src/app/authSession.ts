@@ -24,6 +24,17 @@ const KEY_DEVICE_UUID = "spent_it.device_uuid";
 const KEY_TAG_OVERRIDE = "spent_it.tag_override";
 const KEY_EXCLUDED_ACCOUNT_IDS = "spent_it.excluded_account_ids";
 
+function normalizeAccountIds(raw: ReadonlyArray<unknown>): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 export function createSessionStore(
   secureStore: SecureStoreAdapter,
   options: SessionStoreOptions = {}
@@ -73,17 +84,7 @@ export function createSessionStore(
       }
       try {
         const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) {
-          return [];
-        }
-        return Array.from(
-          new Set(
-            parsed
-              .filter((id): id is string => typeof id === "string")
-              .map((id) => id.trim())
-              .filter(Boolean)
-          )
-        );
+        return Array.isArray(parsed) ? normalizeAccountIds(parsed) : [];
       } catch {
         return [];
       }
@@ -92,9 +93,7 @@ export function createSessionStore(
     async setExcludedAccountIds(
       accountIds: ReadonlyArray<string>
     ): Promise<void> {
-      const cleaned = Array.from(
-        new Set(accountIds.map((id) => id.trim()).filter(Boolean))
-      );
+      const cleaned = normalizeAccountIds(accountIds);
       if (cleaned.length === 0) {
         await secureStore.deleteItem(KEY_EXCLUDED_ACCOUNT_IDS);
         return;

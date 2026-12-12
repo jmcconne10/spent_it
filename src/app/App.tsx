@@ -118,6 +118,11 @@ export function App() {
   );
   const appStateRef = useRef(AppState.currentState);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const excludedAccountIdsRef = useRef<string[]>([]);
+  const accountWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const accountSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
 
   const showCaptureToast = useCallback((message: string) => {
     setCaptureToast(message);
@@ -134,6 +139,9 @@ export function App() {
     return () => {
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
+      }
+      if (accountSyncTimerRef.current) {
+        clearTimeout(accountSyncTimerRef.current);
       }
     };
   }, []);
@@ -205,6 +213,7 @@ export function App() {
     setSyncMetadata(nextMeta);
     setBaseGuide(nextGuide);
     setTagOverride(nextOverride);
+    excludedAccountIdsRef.current = nextExcludedAccounts;
     setExcludedAccountIds(nextExcludedAccounts);
     setActiveEngine(engine);
     setMotivationSettings(nextSettings);
@@ -494,10 +503,29 @@ export function App() {
                   motivationSettings={motivationSettings}
                   accounts={accounts}
                   excludedAccountIds={excludedAccountIds}
-                  onSaveExcludedAccountIds={async (next) => {
-                    await runtime.sessionStore.setExcludedAccountIds(next);
+                  onToggleExcludedAccount={async (accountId, enabled) => {
+                    const prev = excludedAccountIdsRef.current;
+                    const next = enabled
+                      ? prev.filter((id) => id !== accountId)
+                      : prev.includes(accountId)
+                        ? prev
+                        : [...prev, accountId];
+                    excludedAccountIdsRef.current = next;
                     setExcludedAccountIds(next);
-                    void runFullSync(runtime, monarch);
+
+                    const writeOp = accountWriteQueueRef.current.then(() =>
+                      runtime.sessionStore.setExcludedAccountIds(next)
+                    );
+                    accountWriteQueueRef.current = writeOp.catch(() => {});
+                    await writeOp;
+
+                    if (accountSyncTimerRef.current) {
+                      clearTimeout(accountSyncTimerRef.current);
+                    }
+                    accountSyncTimerRef.current = setTimeout(() => {
+                      accountSyncTimerRef.current = null;
+                      void runFullSync(runtime, monarch);
+                    }, 350);
                   }}
                   onSaveMotivationSettings={async (next) => {
                     await runtime.motivationStore.saveSettings(next);
@@ -530,6 +558,7 @@ export function App() {
                     const freshClient = await runtime.createMonarch();
                     setToken(null);
                     setMonarch(freshClient);
+                    setAccounts([]);
                     setActiveTab("home");
                     setOverlay(null);
                     setTransactionFilter({
@@ -580,6 +609,7 @@ export function App() {
                     const freshClient = await runtime.createMonarch();
                     setToken(null);
                     setMonarch(freshClient);
+                    setAccounts([]);
                     setAuthExpired(false);
                   }}
                 />
