@@ -3,6 +3,14 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] (Build 4) — 2026-12-11
+
+### Added
+- **Explicit category override (two-layer):** Adds a top-priority prompt instruction plus a deterministic post-parse guard (`src/parser/explicitCategory.ts`) across both Apple Intelligence and Gemini parsers so spoken category commands (e.g., `"put in miscellaneous"`, `"put it under misc"`, `"categorize as Kids Clothing"`, `"budget: Travel"`, `"under Christmas"`) reliably win over item/merchant defaults and rescue shorthand model outputs without misfiring on casual descriptions or clobbering multi-part splits.
+
+### Changed
+- **Tighter amount matching:** Tightens amount tolerance from `max(25%, $10)` to `max(20%, $5)` and rebalances scoring weights from `50/35/15` to `45% store / 45% amount / 10% date` so near-exact dollar amounts cleanly beat off-amount charges at the same store instead of tying.
+
 ## [1.0.2] (Build 3) — 2026-12-11
 
 ### Added
