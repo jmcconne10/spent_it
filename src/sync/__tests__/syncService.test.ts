@@ -53,6 +53,9 @@ function createFakeMonarch(
         }
         return { id: "u-1", firstName: "Robin", email: "robin@example.com" };
       },
+      async getAccounts() {
+        return [];
+      },
       async getCategories() {
         return CATEGORIES;
       },

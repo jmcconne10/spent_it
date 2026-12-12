@@ -5,6 +5,7 @@ import {
   type GetTransactionsParams,
   type LoginParams,
   type LoginResult,
+  type MonarchAccount,
   type MonarchCategory,
   type MonarchClient,
   type MonarchClientOptions,
@@ -24,6 +25,26 @@ const GET_ME_QUERY = `
       id
       name
       email
+    }
+  }
+`;
+
+const GET_ACCOUNTS_QUERY = `
+  query GetAccounts {
+    accounts {
+      id
+      displayName
+      mask
+      isHidden
+      deactivatedAt
+      type {
+        name
+        display
+      }
+      subtype {
+        name
+        display
+      }
     }
   }
 `;
@@ -303,6 +324,32 @@ export function createMonarchClient(
       };
     },
 
+    async getAccounts(): Promise<MonarchAccount[]> {
+      const data = await graphql<{
+        accounts: Array<{
+          id: string;
+          displayName?: string | null;
+          mask?: string | null;
+          isHidden?: boolean | null;
+          deactivatedAt?: string | null;
+          type?: { name?: string | null; display?: string | null } | null;
+          subtype?: { name?: string | null; display?: string | null } | null;
+        }>;
+      }>("GetAccounts", GET_ACCOUNTS_QUERY);
+
+      return (data.accounts ?? []).map((acc) => ({
+        id: acc.id,
+        displayName: acc.displayName?.trim() || "Account",
+        mask: acc.mask?.trim() || null,
+        typeName: acc.type?.name ?? null,
+        typeDisplay: acc.type?.display ?? null,
+        subtypeName: acc.subtype?.name ?? null,
+        subtypeDisplay: acc.subtype?.display ?? null,
+        isHidden: Boolean(acc.isHidden),
+        isClosed: Boolean(acc.deactivatedAt),
+      }));
+    },
+
     async getCategories(): Promise<MonarchCategory[]> {
       const data = await graphql<{
         categories: Array<{
@@ -501,6 +548,7 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
     amount: raw.amount,
     pending: raw.pending,
     isRecurring: raw.isRecurring ?? false,
+    accountId: raw.account?.id ?? null,
     accountName: raw.account?.displayName ?? null,
     merchantName: raw.merchant?.name ?? "",
     categoryId: raw.category?.id ?? null,
