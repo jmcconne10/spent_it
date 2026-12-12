@@ -5,6 +5,7 @@ import {
   DEFAULT_MOTIVATION_SETTINGS,
   getPreviousMonthKey,
 } from "./clearMonth.ts";
+import { toLocalDateKey } from "./dateUtils.ts";
 import { computeNotedWeeks, getMondayWeekKey } from "./notedWeeks.ts";
 import type { MotivationSettings, ThirtyDayMetrics } from "./types.ts";
 
@@ -12,6 +13,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ComputeMetricsParams {
   nowIso: string;
+  currentMonthKey?: string;
+  timeZone?: string;
   currentMonthTransactions: MonarchTransaction[];
   previousMonthTransactions: MonarchTransaction[];
   localNotes: PurchaseNote[];
@@ -22,23 +25,27 @@ export function computeThirtyDayMetrics(
   params: ComputeMetricsParams
 ): ThirtyDayMetrics {
   const settings = params.settings ?? DEFAULT_MOTIVATION_SETTINGS;
-  const currentMonthKey = params.nowIso.slice(0, 7);
+  const localToday = toLocalDateKey(params.nowIso, params.timeZone);
+  const currentMonthKey = params.currentMonthKey ?? localToday.slice(0, 7);
   const prevMonthKey = getPreviousMonthKey(currentMonthKey);
+  const unmatchedNotes = params.localNotes.filter((n) => !n.claim);
 
   const currentSummary = computeClearMonth({
     monthKey: currentMonthKey,
     nowIso: params.nowIso,
     transactions: params.currentMonthTransactions,
-    unmatchedNotes: [],
+    unmatchedNotes,
     settings,
+    timeZone: params.timeZone,
   });
 
   const prevSummary = computeClearMonth({
     monthKey: prevMonthKey,
     nowIso: params.nowIso,
     transactions: params.previousMonthTransactions,
-    unmatchedNotes: [],
+    unmatchedNotes,
     settings,
+    timeZone: params.timeZone,
   });
 
   const currentCov =
@@ -59,6 +66,7 @@ export function computeThirtyDayMetrics(
   for (const note of params.localNotes) {
     const capMs = Date.parse(note.capturedAt);
     const ageDays = Number.isNaN(capMs) ? 999 : (nowMs - capMs) / DAY_MS;
+    const capturedLocalDate = toLocalDateKey(note.capturedAt, params.timeZone);
 
     if (ageDays >= 0 && ageDays < 14) {
       notesWeeks3To4++;
@@ -67,18 +75,22 @@ export function computeThirtyDayMetrics(
     }
 
     if (ageDays >= 0 && ageDays < 28) {
-      activeRecentWeeks.add(getMondayWeekKey(note.capturedAt));
+      activeRecentWeeks.add(getMondayWeekKey(capturedLocalDate));
     }
 
     if (note.claim?.matchedDate) {
       matchedNoteCount++;
-      if (note.capturedAt.slice(0, 10) === note.claim.matchedDate.slice(0, 10)) {
+      if (capturedLocalDate === note.claim.matchedDate.slice(0, 10)) {
         sameDayCaptureCount++;
       }
     }
   }
 
-  const weeksState = computeNotedWeeks(params.localNotes, params.nowIso);
+  const weeksState = computeNotedWeeks(
+    params.localNotes,
+    localToday,
+    params.timeZone
+  );
 
   return {
     currentMonthCoveragePercent: currentCov,

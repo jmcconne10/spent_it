@@ -33,7 +33,15 @@ describe("MotivationStore (SQLite) & WidgetSnapshot", () => {
 
     await store.dismissBanner("first_capture");
     await store.dismissBanner("first_capture"); // idempotent
-    expect(await store.getDismissedBannerIds()).toEqual(["first_capture"]);
+    await Promise.all([
+      store.dismissBanner("ring_closed:2026-12"),
+      store.dismissBanner("pass_used:2026-11-30"),
+    ]);
+    expect(await store.getDismissedBannerIds()).toEqual([
+      "first_capture",
+      "ring_closed:2026-12",
+      "pass_used:2026-11-30",
+    ]);
 
     expect(await store.getLastDismissedRecapMonth()).toBeNull();
     await store.dismissRecapMonth("2026-11");

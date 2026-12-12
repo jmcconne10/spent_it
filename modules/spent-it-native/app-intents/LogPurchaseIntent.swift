@@ -56,8 +56,10 @@ private struct SharedWidgetSnapshot: Codable {
   var monthKey: String
   var monthLabel: String
   var showWeeklyRun: Bool
+  var showCaptureConfirmation: Bool?
   var currentRun: Int
   var bestRun: Int
+  var passAvailableThisMonth: Bool?
   var currentWeekKey: String
   var currentWeekNoted: Bool
   var clearMonthPercent: Int
@@ -82,7 +84,26 @@ private func localMondayWeekKey(for date: Date) -> String {
   return formatter.string(from: monday)
 }
 
-private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirstOfWeek: Bool, currentRun: Int, showWeeklyRun: Bool) {
+private func calendarDaysBetween(from fromKey: String, to toKey: String) -> Int? {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+  let formatter = DateFormatter()
+  formatter.calendar = calendar
+  formatter.timeZone = calendar.timeZone
+  formatter.dateFormat = "yyyy-MM-dd"
+  guard
+    let fromDate = formatter.date(from: fromKey),
+    let toDate = formatter.date(from: toKey)
+  else {
+    return nil
+  }
+  return calendar.dateComponents([.day], from: fromDate, to: toDate).day
+}
+
+private func updateWidgetSnapshotOnCapture(
+  now: Date,
+  nowIso: String
+) -> (isFirstOfWeek: Bool, currentRun: Int, showWeeklyRun: Bool, showCaptureConfirmation: Bool) {
   let weekKey = localMondayWeekKey(for: now)
   let monthKeyFormatter = DateFormatter()
   monthKeyFormatter.dateFormat = "yyyy-MM"
@@ -92,7 +113,7 @@ private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirs
   shortDateFormatter.dateFormat = "MMM d"
 
   guard let snapshotURL = try? IntentAppGroup.widgetSnapshotURL() else {
-    return (false, 1, true)
+    return (false, 1, true, true)
   }
 
   var snapshot: SharedWidgetSnapshot
@@ -107,8 +128,10 @@ private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirs
       monthKey: monthKeyFormatter.string(from: now),
       monthLabel: monthNameFormatter.string(from: now),
       showWeeklyRun: true,
+      showCaptureConfirmation: true,
       currentRun: 0,
       bestRun: 0,
+      passAvailableThisMonth: true,
       currentWeekKey: weekKey,
       currentWeekNoted: false,
       clearMonthPercent: 0,
@@ -123,12 +146,16 @@ private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirs
 
   let isFirstOfWeek = snapshot.currentWeekKey != weekKey || !snapshot.currentWeekNoted
   if isFirstOfWeek {
-    let weekFormatter = DateFormatter()
-    weekFormatter.dateFormat = "yyyy-MM-dd"
-    if let prevMonday = weekFormatter.date(from: snapshot.currentWeekKey),
-       let curMonday = weekFormatter.date(from: weekKey),
-       curMonday.timeIntervalSince(prevMonday) > (14 * 24 * 60 * 60)
-    {
+    let dayDiff = calendarDaysBetween(from: snapshot.currentWeekKey, to: weekKey) ?? 0
+    let passAvailable = snapshot.passAvailableThisMonth ?? true
+    if dayDiff == 14 {
+      if passAvailable && snapshot.currentRun > 0 {
+        snapshot.currentRun += 1
+        snapshot.passAvailableThisMonth = false
+      } else {
+        snapshot.currentRun = 1
+      }
+    } else if dayDiff > 14 {
       // More than one quiet week elapsed since last recorded week; start fresh at 1.
       snapshot.currentRun = 1
     } else {
@@ -151,7 +178,12 @@ private func updateWidgetSnapshotOnCapture(now: Date, nowIso: String) -> (isFirs
     #endif
   }
 
-  return (isFirstOfWeek, snapshot.currentRun, snapshot.showWeeklyRun)
+  return (
+    isFirstOfWeek,
+    snapshot.currentRun,
+    snapshot.showWeeklyRun,
+    snapshot.showCaptureConfirmation ?? true
+  )
 }
 
 /// Siri App Intent: "Hey Siri, log it in Spent It" / "Hey Siri, log a purchase in Spent It".
@@ -205,6 +237,9 @@ struct LogPurchaseIntent: AppIntent {
     }
     #endif
 
+    if !captureUpdate.showCaptureConfirmation {
+      return .result(dialog: "")
+    }
     if captureUpdate.isFirstOfWeek && captureUpdate.showWeeklyRun && captureUpdate.currentRun > 0 {
       let unit = captureUpdate.currentRun == 1 ? "week" : "weeks"
       return .result(dialog: "Noted · \(captureUpdate.currentRun) \(unit) running")

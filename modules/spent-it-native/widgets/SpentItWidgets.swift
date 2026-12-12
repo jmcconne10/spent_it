@@ -42,6 +42,13 @@ struct SpentItWidgetData: Codable {
   let hidePercent: Bool
   let lastMatchLine: String?
 
+  var isStale: Bool {
+    guard !asOfDateLabel.isEmpty else { return false }
+    let shortDateFormatter = DateFormatter()
+    shortDateFormatter.dateFormat = "MMM d"
+    return asOfDateLabel != shortDateFormatter.string(from: Date())
+  }
+
   var ringProgress: Double {
     guard clearMonthTargetPercent > 0 else { return 0 }
     if hidePercent {
@@ -195,10 +202,12 @@ struct ClearMonthHomeWidgetView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            } else if !data.asOfDateLabel.isEmpty {
+            }
+            if data.isStale || (data.lastMatchLine?.isEmpty ?? true), !data.asOfDateLabel.isEmpty {
               Text("as of \(data.asOfDateLabel)")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
             }
           }
           Spacer(minLength: 0)
@@ -238,7 +247,12 @@ struct ClearMonthHomeWidgetView: View {
 
           Spacer(minLength: 0)
 
-          if data.clearMonthClosed {
+          if data.isStale && !data.asOfDateLabel.isEmpty {
+            Text("as of \(data.asOfDateLabel)")
+              .font(.caption2)
+              .foregroundStyle(.tertiary)
+              .lineLimit(1)
+          } else if data.clearMonthClosed {
             Text("\(data.monthLabel) is clear.")
               .font(.caption.weight(.semibold))
               .foregroundStyle(emeraldAccent)

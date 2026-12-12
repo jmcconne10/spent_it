@@ -155,9 +155,10 @@ describe("Clear Month eligibility and ring computation", () => {
           tags: [{ id: "tag-r", name: "Robin's note", color: null }],
         }),
         makeTxn({ id: "t4", merchantName: "SHELL GAS", tags: [] }),
+        makeTxn({ id: "t5", merchantName: "COSTCO WHSE", tags: [] }),
       ],
       unmatchedNotes: [
-        // 8 days old -> credited toward numerator & denominator so matcher misses don't penalize
+        // 8 days old -> credits against one of the un-noted charges (4/5 = 80%) without inflating denominator
         makeNote({
           id: "unmatched-old",
           status: "never_matched",
@@ -179,6 +180,34 @@ describe("Clear Month eligibility and ring computation", () => {
     expect(recap.message).toBe(
       "December: 4 purchases explained, 2 mystery charges solved. The ring resets today."
     );
+  });
+
+  it("credits 7-day unmatched notes against un-noted Monarch charges without double-counting the denominator", () => {
+    const tenTxns = Array.from({ length: 10 }, (_, idx) =>
+      makeTxn({
+        id: `t-${idx}`,
+        date: `2026-12-${String(idx + 1).padStart(2, "0")}`,
+        tags:
+          idx < 7 ? [{ id: "tag-r", name: "Robin's note", color: null }] : [],
+      })
+    );
+    const summary = computeClearMonth({
+      monthKey: "2026-12",
+      nowIso: "2026-12-20T12:00:00Z",
+      transactions: tenTxns,
+      unmatchedNotes: [
+        makeNote({
+          id: "u-1",
+          status: "never_matched",
+          capturedAt: "2026-12-08T12:00:00Z",
+        }),
+      ],
+    });
+
+    expect(summary.eligibleCount).toBe(10);
+    expect(summary.notedCount).toBe(8);
+    expect(summary.percent).toBe(80);
+    expect(summary.isRingClosed).toBe(true);
   });
 });
 
@@ -217,11 +246,22 @@ describe("Noted Weeks weekly run, pass, late repair, and guilt-free copy", () =>
       "2026-12-02T14:00:00Z"
     );
 
-    expect(rested.lastPassUsedWeekKey).toBe("2026-11-09");
+    expect(rested.lastPassUsedWeekKey).toBeNull();
     expect(rested.lastFreshRunWeekKey).toBe("2026-11-23");
     expect(rested.currentRun).toBe(1);
     expect(rested.bestRun).toBe(2);
     expect(rested.passAvailableThisMonth).toBe(true); // Dec pass is fresh!
+
+    // Ensure pass_used and fresh_run never contradict each other after a reset
+    const resetBanners = buildActiveMotivationBanners({
+      totalNotesCount: 3,
+      weeksState: rested,
+      clearMonth: null,
+      showWeeklyRun: true,
+      dismissedBannerIds: [],
+    });
+    expect(resetBanners.map((b) => b.kind)).toEqual(["fresh_run"]);
+    expect(resetBanners[0]?.message).not.toContain("Still 0");
 
     // Late repair: on Tuesday Dec 1 (within 3 days of Sunday Nov 29), logging a note with purchasedAt Nov 28 repairs week Nov 23!
     const repaired = computeNotedWeeks(
@@ -236,6 +276,24 @@ describe("Noted Weeks weekly run, pass, late repair, and guilt-free copy", () =>
     expect(repaired.currentRun).toBe(4); // Nov 2 + Nov 16 + repaired Nov 23 + captured Nov 30
     expect(repaired.bestRun).toBe(4);
     expect(repaired.lastFreshRunWeekKey).toBeNull();
+  });
+
+  it("uses local timezone calendar dates so US Sunday-evening captures stay in the Sunday week", () => {
+    // 2026-12-07T02:30:00Z is Sunday 2026-12-06 8:30pm in America/Chicago (week of 2026-11-30)
+    const state = computeNotedWeeks(
+      [
+        makeNote({
+          id: "sun-eve",
+          capturedAt: "2026-12-07T02:30:00Z",
+          purchasedAt: null,
+        }),
+      ],
+      "2026-12-07T03:00:00Z",
+      "America/Chicago"
+    );
+    expect(state.currentWeekKey).toBe("2026-11-30");
+    expect(state.currentWeekNoted).toBe(true);
+    expect(state.currentRun).toBe(1);
   });
 
   it("never includes forbidden guilt words in any generated banner copy", () => {
@@ -333,5 +391,42 @@ describe("30-day evaluation metrics", () => {
     expect(metrics.matchedNoteCount).toBe(2);
     expect(metrics.sameDayCapturePercent).toBe(50);
     expect(metrics.activeWeeksOutOf4).toBe(2);
+  });
+
+  it("handles month-end evening timestamps in local timezone for coverage and same-day capture rate", () => {
+    // 2027-01-01T03:30:00Z is 2026-12-31 9:30pm CST (still December 2026 locally)
+    const metrics = computeThirtyDayMetrics({
+      nowIso: "2027-01-01T03:30:00Z",
+      timeZone: "America/Chicago",
+      currentMonthTransactions: [
+        makeTxn({
+          id: "c1",
+          date: "2026-12-31",
+          tags: [{ id: "t", name: "Robin's note", color: null }],
+        }),
+      ],
+      previousMonthTransactions: [],
+      localNotes: [
+        makeNote({
+          id: "n-eve",
+          capturedAt: "2027-01-01T02:00:00Z", // 8pm CST on Dec 31
+          claim: {
+            monarchTransactionId: "c1",
+            originalCategoryId: null,
+            originalNote: "",
+            originalNeedsReview: false,
+            originalTagIds: [],
+            appliedNote: "",
+            appliedTagId: "t",
+            claimedAt: "2027-01-01T02:01:00Z",
+            matchedDate: "2026-12-31",
+          },
+        }),
+      ],
+    });
+
+    expect(metrics.currentMonthCoveragePercent).toBe(100);
+    expect(metrics.sameDayCaptureCount).toBe(1);
+    expect(metrics.sameDayCapturePercent).toBe(100);
   });
 });

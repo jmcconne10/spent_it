@@ -94,10 +94,31 @@ export function App() {
     MotivationBanner[]
   >([]);
   const [monthRecap, setMonthRecap] = useState<MonthRecap | null>(null);
+  const [captureToast, setCaptureToast] = useState<string | null>(null);
   const [todayIsoDate, setTodayIsoDate] = useState<string>(() =>
     getLocalIsoDate()
   );
   const appStateRef = useRef(AppState.currentState);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showCaptureToast = useCallback((message: string) => {
+    setCaptureToast(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setCaptureToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const attemptUnlock = useCallback(async (rt: AppRuntime) => {
     setUnlockError(null);
@@ -252,6 +273,7 @@ export function App() {
 
       return computeThirtyDayMetrics({
         nowIso: now.toISOString(),
+        currentMonthKey,
         currentMonthTransactions: currentTxns,
         previousMonthTransactions: prevTxns,
         localNotes: allNotes,
@@ -335,11 +357,25 @@ export function App() {
         ) : screen.name === "quick_add" ? (
           <QuickAddScreen
             onSaveRawNote={async (rawText) => {
+              const wasFirstOfWeek = !weeksState.currentWeekNoted;
               await runtime.repo.createRawNote({
                 rawText,
                 capturedAt: new Date().toISOString(),
               });
               void runtime.feedback.triggerSuccessHaptic().catch(() => {});
+              if (motivationSettings.showCaptureConfirmation) {
+                const nextRun = wasFirstOfWeek
+                  ? weeksState.currentRun + 1
+                  : weeksState.currentRun;
+                const unit = nextRun === 1 ? "week" : "weeks";
+                showCaptureToast(
+                  wasFirstOfWeek &&
+                    motivationSettings.showWeeklyRun &&
+                    nextRun > 0
+                    ? `Noted · ${nextRun} ${unit} running`
+                    : "Noted"
+                );
+              }
               await reloadLocalState(runtime);
               void runFullSync(runtime, monarch);
             }}
@@ -452,6 +488,7 @@ export function App() {
             showWeeklyRun={motivationSettings.showWeeklyRun}
             motivationBanners={motivationBanners}
             monthRecap={monthRecap}
+            captureToast={captureToast}
             todayIsoDate={todayIsoDate}
             onDismissBanner={(id) => {
               void runtime.motivationStore

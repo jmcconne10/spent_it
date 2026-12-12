@@ -1,5 +1,6 @@
-import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { toLocalDateKey } from "../../motivation/dateUtils.ts";
 import type {
   ClearMonthSummary,
   MonthRecap,
@@ -16,6 +17,7 @@ export interface ClearMonthCardProps {
   banners: MotivationBanner[];
   recap: MonthRecap | null;
   todayIsoDate: string;
+  syncFailed: boolean;
   onDismissBanner: (id: string) => void;
   onDismissRecap: (monthKey: string) => void;
 }
@@ -31,12 +33,40 @@ export function ClearMonthCard({
   banners,
   recap,
   todayIsoDate,
+  syncFailed,
   onDismissBanner,
   onDismissRecap,
 }: ClearMonthCardProps) {
   const progress = computeRingProgress(clearMonth);
-  const isStale =
-    clearMonth !== null && clearMonth.asOfIso.slice(0, 10) < todayIsoDate;
+  const asOfLocalDate = clearMonth ? toLocalDateKey(clearMonth.asOfIso) : null;
+  const showAsOf =
+    clearMonth !== null &&
+    asOfLocalDate !== null &&
+    (syncFailed || asOfLocalDate < todayIsoDate);
+
+  const pulseScale = useRef(new Animated.Value(1)).current;
+  const didPulseClosedRef = useRef(false);
+  const isClosed = clearMonth?.isRingClosed ?? false;
+
+  useEffect(() => {
+    if (isClosed && !didPulseClosedRef.current) {
+      didPulseClosedRef.current = true;
+      Animated.sequence([
+        Animated.timing(pulseScale, {
+          toValue: 1.07,
+          duration: 240,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseScale, {
+          toValue: 1,
+          duration: 240,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (!isClosed) {
+      didPulseClosedRef.current = false;
+    }
+  }, [isClosed, pulseScale]);
 
   const monthTitle = clearMonth
     ? clearMonth.isRingClosed
@@ -76,17 +106,19 @@ export function ClearMonthCard({
         ]}
       >
         <View style={styles.mainRow}>
-          <ProgressRing
-            progress={progress}
-            label={
-              !clearMonth
-                ? "—"
-                : clearMonth.hidePercent
-                  ? `${clearMonth.notedCount}/${clearMonth.eligibleCount}`
-                  : `${clearMonth.percent}%`
-            }
-            closed={clearMonth?.isRingClosed ?? false}
-          />
+          <Animated.View style={{ transform: [{ scale: pulseScale }] }}>
+            <ProgressRing
+              progress={progress}
+              label={
+                !clearMonth
+                  ? "—"
+                  : clearMonth.hidePercent
+                    ? `${clearMonth.notedCount}/${clearMonth.eligibleCount}`
+                    : `${clearMonth.percent}%`
+              }
+              closed={clearMonth?.isRingClosed ?? false}
+            />
+          </Animated.View>
 
           <View style={styles.details}>
             <Text style={styles.monthTitle}>{monthTitle}</Text>
@@ -128,9 +160,9 @@ export function ClearMonthCard({
               </Text>
             ) : null}
 
-            {isStale && clearMonth ? (
+            {showAsOf && asOfLocalDate ? (
               <Text style={styles.asOfText}>
-                as of {formatShortIsoDate(clearMonth.asOfIso)}
+                as of {formatShortIsoDate(asOfLocalDate)}
               </Text>
             ) : null}
           </View>

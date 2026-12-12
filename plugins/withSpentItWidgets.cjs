@@ -53,6 +53,39 @@ function buildWidgetEntitlements() {
 `;
 }
 
+function applyWidgetBuildSettings(project, targetUuid, version, buildNumber) {
+  const configurations = project.pbxXCBuildConfigurationSection();
+  const targetConfigListUuid =
+    project.pbxNativeTargetSection()[targetUuid].buildConfigurationList;
+  const targetConfigList =
+    project.pbxXCConfigurationList()[targetConfigListUuid];
+  const targetConfigUuids = new Set(
+    targetConfigList.buildConfigurations.map((c) => c.value)
+  );
+
+  for (const key of Object.keys(configurations)) {
+    if (!targetConfigUuids.has(key)) {
+      continue;
+    }
+    const settings = configurations[key].buildSettings;
+    settings.PRODUCT_BUNDLE_IDENTIFIER = `"${WIDGET_BUNDLE_ID}"`;
+    settings.INFOPLIST_FILE = `"${WIDGET_TARGET_NAME}/Info.plist"`;
+    settings.CODE_SIGN_ENTITLEMENTS = `"${WIDGET_TARGET_NAME}/SpentItWidgets.entitlements"`;
+    settings.MARKETING_VERSION = `"${version}"`;
+    settings.CURRENT_PROJECT_VERSION = `"${buildNumber}"`;
+    settings.IPHONEOS_DEPLOYMENT_TARGET = "16.4";
+    settings.SWIFT_VERSION = "5.0";
+    settings.TARGETED_DEVICE_FAMILY = '"1"';
+    settings.GENERATE_INFOPLIST_FILE = "NO";
+    settings.SKIP_INSTALL = "YES";
+    settings.APPLICATION_EXTENSION_API_ONLY = "YES";
+    settings.LD_RUNPATH_SEARCH_PATHS =
+      '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
+    settings.SWIFT_EMIT_LOC_STRINGS = "YES";
+    settings.CODE_SIGN_STYLE = "Automatic";
+  }
+}
+
 /**
  * Adds the native SwiftUI SpentItWidgets WidgetKit extension target to SpentIt.xcodeproj.
  */
@@ -84,7 +117,14 @@ module.exports = function withSpentItWidgets(config) {
     );
 
     const project = mod.modResults;
-    if (project.pbxTargetByName(WIDGET_TARGET_NAME)) {
+    const existingTarget = project.pbxTargetByName(WIDGET_TARGET_NAME);
+    if (existingTarget) {
+      const targetEntry = Object.entries(
+        project.pbxNativeTargetSection()
+      ).find(([, val]) => val === existingTarget);
+      if (targetEntry) {
+        applyWidgetBuildSettings(project, targetEntry[0], version, buildNumber);
+      }
       return mod;
     }
 
@@ -139,36 +179,7 @@ module.exports = function withSpentItWidgets(config) {
       link: true,
     });
 
-    const configurations = project.pbxXCBuildConfigurationSection();
-    const targetConfigListUuid =
-      project.pbxNativeTargetSection()[target.uuid].buildConfigurationList;
-    const targetConfigList =
-      project.pbxXCConfigurationList()[targetConfigListUuid];
-    const targetConfigUuids = new Set(
-      targetConfigList.buildConfigurations.map((c) => c.value)
-    );
-
-    for (const key of Object.keys(configurations)) {
-      if (!targetConfigUuids.has(key)) {
-        continue;
-      }
-      const settings = configurations[key].buildSettings;
-      settings.PRODUCT_BUNDLE_IDENTIFIER = `"${WIDGET_BUNDLE_ID}"`;
-      settings.INFOPLIST_FILE = `"${WIDGET_TARGET_NAME}/Info.plist"`;
-      settings.CODE_SIGN_ENTITLEMENTS = `"${WIDGET_TARGET_NAME}/SpentItWidgets.entitlements"`;
-      settings.MARKETING_VERSION = `"${version}"`;
-      settings.CURRENT_PROJECT_VERSION = `"${buildNumber}"`;
-      settings.IPHONEOS_DEPLOYMENT_TARGET = "16.4";
-      settings.SWIFT_VERSION = "5.0";
-      settings.TARGETED_DEVICE_FAMILY = '"1"';
-      settings.GENERATE_INFOPLIST_FILE = "NO";
-      settings.SKIP_INSTALL = "YES";
-      settings.APPLICATION_EXTENSION_API_ONLY = "YES";
-      settings.LD_RUNPATH_SEARCH_PATHS =
-        '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
-      settings.SWIFT_EMIT_LOC_STRINGS = "YES";
-      settings.CODE_SIGN_STYLE = "Automatic";
-    }
+    applyWidgetBuildSettings(project, target.uuid, version, buildNumber);
 
     return mod;
   });

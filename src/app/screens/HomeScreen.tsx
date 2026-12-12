@@ -36,6 +36,7 @@ export interface HomeScreenProps {
   showWeeklyRun: boolean;
   motivationBanners: MotivationBanner[];
   monthRecap: MonthRecap | null;
+  captureToast: string | null;
   todayIsoDate: string;
   onDismissBanner: (id: string) => void;
   onDismissRecap: (monthKey: string) => void;
@@ -58,6 +59,7 @@ export function HomeScreen({
   showWeeklyRun,
   motivationBanners,
   monthRecap,
+  captureToast,
   todayIsoDate,
   onDismissBanner,
   onDismissRecap,
@@ -115,6 +117,12 @@ export function HomeScreen({
         </View>
       ) : null}
 
+      {captureToast ? (
+        <View style={styles.captureToast}>
+          <Text style={styles.captureToastText}>{captureToast}</Text>
+        </View>
+      ) : null}
+
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -137,6 +145,7 @@ export function HomeScreen({
           banners={motivationBanners}
           recap={monthRecap}
           todayIsoDate={todayIsoDate}
+          syncFailed={Boolean(syncMetadata.lastSyncError)}
           onDismissBanner={onDismissBanner}
           onDismissRecap={onDismissRecap}
         />
@@ -397,6 +406,19 @@ const styles = StyleSheet.create({
     color: colors.accentText,
     fontSize: 13,
     fontWeight: "600",
+  },
+  captureToast: {
+    backgroundColor: "#ECFDF5",
+    borderBottomWidth: 1,
+    borderBottomColor: "#A7F3D0",
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 8,
+  },
+  captureToastText: {
+    color: "#15803D",
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
   },
   scrollContent: {
     padding: spacing.lg,

@@ -1,4 +1,5 @@
 import type { PurchaseNote } from "../storage/types.ts";
+import { toLocalDateKey } from "./dateUtils.ts";
 import type {
   ClearMonthSummary,
   MotivationBanner,
@@ -48,20 +49,23 @@ function daysBetweenIso(fromDate: string, toDate: string): number {
 
 export function computeNotedWeeks(
   notes: ReadonlyArray<PurchaseNote>,
-  nowIso: string
+  nowIso: string,
+  timeZone?: string
 ): NotedWeeksState {
-  const currentWeekKey = getMondayWeekKey(nowIso);
-  const currentMonthKey = nowIso.slice(0, 7);
+  const nowDateKey = toLocalDateKey(nowIso, timeZone);
+  const currentWeekKey = getMondayWeekKey(nowDateKey);
+  const currentMonthKey = nowDateKey.slice(0, 7);
 
   const notedWeeks = new Set<string>();
   for (const note of notes) {
-    const capturedDate = note.capturedAt.slice(0, 10);
+    const capturedDate = toLocalDateKey(note.capturedAt, timeZone);
     const capturedWeek = getMondayWeekKey(capturedDate);
     notedWeeks.add(capturedWeek);
 
     // Late repair: a backdated purchase logged within 3 days of the prior week's Sunday repairs that week
     if (note.purchasedAt) {
-      const purchasedWeek = getMondayWeekKey(note.purchasedAt);
+      const purchasedDate = toLocalDateKey(note.purchasedAt, timeZone);
+      const purchasedWeek = getMondayWeekKey(purchasedDate);
       const prevWeek = addDaysIso(capturedWeek, -7);
       if (purchasedWeek === prevWeek) {
         const prevSunday = addDaysIso(prevWeek, 6);
@@ -137,6 +141,7 @@ export function computeNotedWeeks(
       // Preserve currentRun without incrementing
     } else {
       currentRun = 0;
+      lastPassUsedWeekKey = null;
       lastFreshRunWeekKey = weekKey;
     }
   }
@@ -191,7 +196,11 @@ export function buildActiveMotivationBanners(
     }
   }
 
-  if (params.showWeeklyRun && params.weeksState.lastPassUsedWeekKey) {
+  if (
+    params.showWeeklyRun &&
+    params.weeksState.lastPassUsedWeekKey &&
+    params.weeksState.currentRun > 0
+  ) {
     const id = `pass_used:${params.weeksState.lastPassUsedWeekKey}`;
     if (!dismissed.has(id)) {
       const weekLabel = params.weeksState.currentRun === 1 ? "week" : "weeks";
@@ -206,7 +215,8 @@ export function buildActiveMotivationBanners(
   if (
     params.showWeeklyRun &&
     params.weeksState.lastFreshRunWeekKey &&
-    params.weeksState.bestRun > 0
+    params.weeksState.bestRun > 0 &&
+    !params.weeksState.lastPassUsedWeekKey
   ) {
     const id = `fresh_run:${params.weeksState.lastFreshRunWeekKey}`;
     if (!dismissed.has(id)) {

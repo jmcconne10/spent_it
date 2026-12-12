@@ -1,5 +1,6 @@
 export interface MotivationSettings {
   showWeeklyRun: boolean;
+  showCaptureConfirmation: boolean;
   clearMonthTargetPercent: number;
   minEligibleAmount: number;
   includeOnlineMerchants: boolean;
@@ -74,8 +75,10 @@ export interface WidgetSnapshot {
   monthKey: string;
   monthLabel: string;
   showWeeklyRun: boolean;
+  showCaptureConfirmation: boolean;
   currentRun: number;
   bestRun: number;
+  passAvailableThisMonth: boolean;
   currentWeekKey: string;
   currentWeekNoted: boolean;
   clearMonthPercent: number;

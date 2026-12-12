@@ -191,6 +191,29 @@ export function SettingsScreen({
 
           <View style={styles.toggleRow}>
             <View style={styles.toggleLabelBlock}>
+              <Text style={styles.toggleTitle}>Capture confirmation</Text>
+              <Text style={styles.helperText}>
+                Show a brief one-line &quot;Noted&quot; confirmation after saving.
+              </Text>
+            </View>
+            <Switch
+              value={motivationSettings.showCaptureConfirmation}
+              onValueChange={async (val) => {
+                await onSaveMotivationSettings({
+                  ...motivationSettings,
+                  showCaptureConfirmation: val,
+                });
+                setStatusMessage(
+                  val
+                    ? "Capture confirmations enabled."
+                    : "Capture confirmations muted."
+                );
+              }}
+            />
+          </View>
+
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleLabelBlock}>
               <Text style={styles.toggleTitle}>
                 Include online orders (Amazon)
               </Text>
@@ -345,50 +368,13 @@ export function SettingsScreen({
                 <Text style={styles.helperText}>{metricsError}</Text>
               ) : metrics ? (
                 <>
-                  <MetricRow
-                    label="Current month coverage"
-                    value={
-                      metrics.currentMonthCoveragePercent !== null
-                        ? `${metrics.currentMonthCoveragePercent}% (${metrics.currentMonthNoted}/${metrics.currentMonthEligible})`
-                        : "—"
-                    }
-                  />
-                  <MetricRow
-                    label="Previous month coverage"
-                    value={
-                      metrics.previousMonthCoveragePercent !== null
-                        ? `${metrics.previousMonthCoveragePercent}% (${metrics.previousMonthNoted}/${metrics.previousMonthEligible})`
-                        : "—"
-                    }
-                  />
-                  <MetricRow
-                    label="Coverage delta"
-                    value={
-                      metrics.coverageDeltaPoints !== null
-                        ? `${metrics.coverageDeltaPoints >= 0 ? "+" : ""}${metrics.coverageDeltaPoints} pts`
-                        : "—"
-                    }
-                  />
-                  <MetricRow
-                    label="Notes (weeks 1–2 vs 3–4)"
-                    value={`${metrics.notesWeeks1To2} → ${metrics.notesWeeks3To4}`}
-                  />
-                  <MetricRow
-                    label="Active weeks (last 4)"
-                    value={`${metrics.activeWeeksOutOf4} of 4`}
-                  />
-                  <MetricRow
-                    label="Same-day captures"
-                    value={
-                      metrics.sameDayCapturePercent !== null
-                        ? `${metrics.sameDayCapturePercent}% (${metrics.sameDayCaptureCount}/${metrics.matchedNoteCount})`
-                        : "—"
-                    }
-                  />
-                  <MetricRow
-                    label="Passes used this month"
-                    value={String(metrics.passesUsedThisMonth)}
-                  />
+                  {buildMetricEntries(metrics).map((entry) => (
+                    <MetricRow
+                      key={entry.label}
+                      label={entry.label}
+                      value={entry.value}
+                    />
+                  ))}
                   <View style={styles.metricsActions}>
                     <Pressable
                       style={styles.secondaryButton}
@@ -454,34 +440,58 @@ function MetricRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatMetricsExport(metrics: ThirtyDayMetrics): string {
-  const lines = [
-    "Spent It — 30-Day Habit Metrics",
-    `Current month coverage: ${
-      metrics.currentMonthCoveragePercent !== null
-        ? `${metrics.currentMonthCoveragePercent}% (${metrics.currentMonthNoted}/${metrics.currentMonthEligible})`
-        : "n/a"
-    }`,
-    `Previous month coverage: ${
-      metrics.previousMonthCoveragePercent !== null
-        ? `${metrics.previousMonthCoveragePercent}% (${metrics.previousMonthNoted}/${metrics.previousMonthEligible})`
-        : "n/a"
-    }`,
-    `Coverage delta: ${
-      metrics.coverageDeltaPoints !== null
-        ? `${metrics.coverageDeltaPoints >= 0 ? "+" : ""}${metrics.coverageDeltaPoints} pts`
-        : "n/a"
-    }`,
-    `Personal notes (weeks 1-2 vs 3-4): ${metrics.notesWeeks1To2} vs ${metrics.notesWeeks3To4}`,
-    `Active weeks (last 4): ${metrics.activeWeeksOutOf4} of 4`,
-    `Same-day captures: ${
-      metrics.sameDayCapturePercent !== null
-        ? `${metrics.sameDayCapturePercent}% (${metrics.sameDayCaptureCount}/${metrics.matchedNoteCount})`
-        : "n/a"
-    }`,
-    `Passes used this month: ${metrics.passesUsedThisMonth}`,
+function buildMetricEntries(
+  metrics: ThirtyDayMetrics
+): Array<{ label: string; value: string }> {
+  return [
+    {
+      label: "Current month coverage",
+      value:
+        metrics.currentMonthCoveragePercent !== null
+          ? `${metrics.currentMonthCoveragePercent}% (${metrics.currentMonthNoted}/${metrics.currentMonthEligible})`
+          : "—",
+    },
+    {
+      label: "Previous month coverage",
+      value:
+        metrics.previousMonthCoveragePercent !== null
+          ? `${metrics.previousMonthCoveragePercent}% (${metrics.previousMonthNoted}/${metrics.previousMonthEligible})`
+          : "—",
+    },
+    {
+      label: "Coverage delta",
+      value:
+        metrics.coverageDeltaPoints !== null
+          ? `${metrics.coverageDeltaPoints >= 0 ? "+" : ""}${metrics.coverageDeltaPoints} pts`
+          : "—",
+    },
+    {
+      label: "Notes (weeks 1–2 vs 3–4)",
+      value: `${metrics.notesWeeks1To2} → ${metrics.notesWeeks3To4}`,
+    },
+    {
+      label: "Active weeks (last 4)",
+      value: `${metrics.activeWeeksOutOf4} of 4`,
+    },
+    {
+      label: "Same-day captures",
+      value:
+        metrics.sameDayCapturePercent !== null
+          ? `${metrics.sameDayCapturePercent}% (${metrics.sameDayCaptureCount}/${metrics.matchedNoteCount})`
+          : "—",
+    },
+    {
+      label: "Passes used this month",
+      value: String(metrics.passesUsedThisMonth),
+    },
   ];
-  return lines.join("\n");
+}
+
+function formatMetricsExport(metrics: ThirtyDayMetrics): string {
+  return [
+    "Spent It — 30-Day Habit Metrics",
+    ...buildMetricEntries(metrics).map((e) => `${e.label}: ${e.value}`),
+  ].join("\n");
 }
 
 const styles = StyleSheet.create({

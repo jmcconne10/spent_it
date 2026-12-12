@@ -13,6 +13,7 @@ import {
   getMonthDateBounds,
   getPreviousMonthKey,
 } from "./clearMonth.ts";
+import { getLocalIsoDate, toLocalDateKey } from "./dateUtils.ts";
 import { computeNotedWeeks } from "./notedWeeks.ts";
 import type {
   ClearMonthSummary,
@@ -50,6 +51,8 @@ export interface MotivationStore {
 }
 
 export function createMotivationStore(sql: SqlExecutor): MotivationStore {
+  let bannerWriteQueue: Promise<void> = Promise.resolve();
+
   async function getJson<T>(key: string): Promise<T | null> {
     const row = await sql.get<{ value_json: string }>(
       "SELECT value_json FROM motivation_state WHERE key = ?",
@@ -87,6 +90,10 @@ export function createMotivationStore(sql: SqlExecutor): MotivationStore {
           typeof saved.showWeeklyRun === "boolean"
             ? saved.showWeeklyRun
             : DEFAULT_MOTIVATION_SETTINGS.showWeeklyRun,
+        showCaptureConfirmation:
+          typeof saved.showCaptureConfirmation === "boolean"
+            ? saved.showCaptureConfirmation
+            : DEFAULT_MOTIVATION_SETTINGS.showCaptureConfirmation,
         clearMonthTargetPercent:
           typeof saved.clearMonthTargetPercent === "number" &&
           saved.clearMonthTargetPercent > 0 &&
@@ -125,11 +132,15 @@ export function createMotivationStore(sql: SqlExecutor): MotivationStore {
     },
 
     async dismissBanner(id: string): Promise<void> {
-      const existing = await this.getDismissedBannerIds();
-      if (existing.includes(id)) {
-        return;
-      }
-      await setJson(KEY_DISMISSED_BANNERS, [...existing, id]);
+      const nextWrite = bannerWriteQueue.then(async () => {
+        const existing = await this.getDismissedBannerIds();
+        if (existing.includes(id)) {
+          return;
+        }
+        await setJson(KEY_DISMISSED_BANNERS, [...existing, id]);
+      });
+      bannerWriteQueue = nextWrite.catch(() => {});
+      return nextWrite;
     },
 
     async getLastDismissedRecapMonth(): Promise<string | null> {
@@ -211,15 +222,18 @@ export function buildWidgetSnapshot(
   }
 
   const asOfIso = params.clearMonth?.asOfIso ?? params.nowIso;
+  const asOfLocalDate = toLocalDateKey(asOfIso);
 
   return {
     updatedAtIso: params.nowIso,
-    asOfDateLabel: formatShortIsoDate(asOfIso),
+    asOfDateLabel: formatShortIsoDate(asOfLocalDate),
     monthKey,
     monthLabel,
     showWeeklyRun: params.settings.showWeeklyRun,
+    showCaptureConfirmation: params.settings.showCaptureConfirmation,
     currentRun: params.weeksState.currentRun,
     bestRun: params.weeksState.bestRun,
+    passAvailableThisMonth: params.weeksState.passAvailableThisMonth,
     currentWeekKey: params.weeksState.currentWeekKey,
     currentWeekNoted: params.weeksState.currentWeekNoted,
     clearMonthPercent: params.clearMonth?.percent ?? 0,
@@ -234,12 +248,7 @@ export function buildWidgetSnapshot(
   };
 }
 
-export function getLocalIsoDate(date: Date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+export { getLocalIsoDate };
 
 export interface RefreshMotivationParams {
   monarch: Pick<MonarchClient, "getTransactions">;

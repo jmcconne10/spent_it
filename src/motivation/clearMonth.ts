@@ -2,6 +2,7 @@ import { normalizeMerchantName } from "../matcher/aliases.ts";
 import { hasPersonNoteTag } from "../matcher/matchNote.ts";
 import type { MonarchTransaction } from "../monarch/types.ts";
 import type { PurchaseNote } from "../storage/types.ts";
+import { toLocalDateKey } from "./dateUtils.ts";
 import type {
   ClearMonthSummary,
   MonthRecap,
@@ -10,6 +11,7 @@ import type {
 
 export const DEFAULT_MOTIVATION_SETTINGS: MotivationSettings = {
   showWeeklyRun: true,
+  showCaptureConfirmation: true,
   clearMonthTargetPercent: 80,
   minEligibleAmount: 5,
   includeOnlineMerchants: true,
@@ -151,6 +153,7 @@ export interface ComputeClearMonthParams {
   transactions: MonarchTransaction[];
   unmatchedNotes: PurchaseNote[];
   settings?: MotivationSettings;
+  timeZone?: string;
 }
 
 export function computeClearMonth(
@@ -172,15 +175,19 @@ export function computeClearMonth(
     }
   }
 
-  // Credit unmatched local notes >= 7 days old in this month so matcher misses never penalize
+  // Credit unmatched local notes >= 7 days old in this month against un-noted
+  // eligible charges so matcher misses never penalize the ring without double-counting.
   const nowMs = Date.parse(params.nowIso);
   let creditedUnmatched = 0;
   for (const note of params.unmatchedNotes) {
     if (note.claim) {
       continue;
     }
-    const anchor = note.purchasedAt ?? note.capturedAt;
-    if (!anchor.startsWith(params.monthKey)) {
+    const anchorDate = toLocalDateKey(
+      note.purchasedAt ?? note.capturedAt,
+      params.timeZone
+    );
+    if (!anchorDate.startsWith(params.monthKey)) {
       continue;
     }
     const capturedMs = Date.parse(note.capturedAt);
@@ -193,7 +200,10 @@ export function computeClearMonth(
     }
   }
 
-  const eligibleCount = monthTxns.length + creditedUnmatched;
+  const unnotedEligible = Math.max(0, monthTxns.length - notedCount);
+  const appliedCredit = Math.min(creditedUnmatched, unnotedEligible);
+  const extraWithoutTxn = creditedUnmatched - appliedCredit;
+  const eligibleCount = monthTxns.length + extraWithoutTxn;
   const totalNoted = notedCount + creditedUnmatched;
   const percent =
     eligibleCount > 0
