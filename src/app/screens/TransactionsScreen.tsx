@@ -33,8 +33,10 @@ export interface TransactionsScreenProps {
   onQuickAdd: () => void;
 }
 
-const STATUS_PILLS: Array<{ key: TransactionStatusFilter; label: string }> = [
-  { key: "all", label: "All" },
+const STATUS_PILLS: Array<{
+  key: Exclude<TransactionStatusFilter, "all">;
+  label: string;
+}> = [
   { key: "needs_attention", label: "Needs Attention" },
   { key: "waiting", label: "Waiting" },
   { key: "matched", label: "Matched" },
@@ -114,11 +116,7 @@ export function TransactionsScreen({
           />
         </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
+        <View style={styles.statusRow}>
           {STATUS_PILLS.map((pill) => {
             const active = filter.status === pill.key;
             const count = statusCounts[pill.key];
@@ -133,7 +131,10 @@ export function TransactionsScreen({
                   isAlert && styles.chipAlert,
                 ]}
                 onPress={() =>
-                  onChangeFilter({ ...filter, status: pill.key })
+                  onChangeFilter({
+                    ...filter,
+                    status: active ? "all" : pill.key,
+                  })
                 }
               >
                 <Text
@@ -142,13 +143,14 @@ export function TransactionsScreen({
                     active && styles.chipTextActive,
                     isAlert && styles.chipTextAlert,
                   ]}
+                  numberOfLines={1}
                 >
                   {pill.label} ({count})
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
 
         {availableCategories.length > 0 ? (
           <ScrollView
@@ -316,6 +318,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.textPrimary,
   },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: spacing.lg,
+    gap: 6,
+  },
   chipRow: {
     paddingHorizontal: spacing.lg,
     gap: 8,
@@ -325,7 +333,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.pill,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 6,
   },
   chipActive: {
@@ -337,7 +345,7 @@ const styles = StyleSheet.create({
     borderColor: colors.dangerBorder,
   },
   chipText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "600",
     color: colors.textPrimary,
   },
