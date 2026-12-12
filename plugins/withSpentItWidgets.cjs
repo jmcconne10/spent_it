@@ -97,6 +97,13 @@ module.exports = function withSpentItWidgets(config) {
     const mainGroupId = project.getFirstProject().firstProject.mainGroup;
     project.addToPbxGroup(widgetGroup.uuid, mainGroupId);
 
+    // Ensure PBXTargetDependency / PBXContainerItemProxy sections exist so
+    // xcode's addTarget wires the SpentIt -> SpentItWidgets target dependency.
+    project.hash.project.objects.PBXTargetDependency =
+      project.hash.project.objects.PBXTargetDependency || {};
+    project.hash.project.objects.PBXContainerItemProxy =
+      project.hash.project.objects.PBXContainerItemProxy || {};
+
     const target = project.addTarget(
       WIDGET_TARGET_NAME,
       "app_extension",
@@ -160,6 +167,7 @@ module.exports = function withSpentItWidgets(config) {
       settings.LD_RUNPATH_SEARCH_PATHS =
         '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
       settings.SWIFT_EMIT_LOC_STRINGS = "YES";
+      settings.CODE_SIGN_STYLE = "Automatic";
     }
 
     return mod;
