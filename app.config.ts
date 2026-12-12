@@ -13,14 +13,14 @@ const hasGoogleServices = fs.existsSync(googleServicesPath);
 const config: ExpoConfig = {
   name: "Spent It",
   slug: "spent-it",
-  version: "1.0.3",
+  version: "1.0.4",
   icon: "./assets/icon.png",
   orientation: "portrait",
   scheme: "spentit",
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: "4",
+    buildNumber: "5",
     supportsTablet: false,
     ...(hasGoogleServices
       ? { googleServicesFile: "./GoogleService-Info.plist" }

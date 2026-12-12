@@ -3,6 +3,12 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] (Build 5) — 2026-12-11
+
+### Added
+- **Per-phone Matching Accounts filter:** Fetches active Monarch accounts (`getAccounts()`) and adds a **Matching Accounts (This Phone)** checklist in Settings (keyed by immutable `account.id`, showing Credit Cards & Cash/Checking by default with a collapsible `"Show other accounts"` toggle and closed/hidden accounts omitted). Turn off solo cards belonging to the other spouse while keeping shared cards enabled on both phones; new Monarch cards work automatically without setup, and the shared household **Clear Month** ring remains unaffected.
+- **Entry Detail excluded-account reveal:** Hides transactions from excluded accounts by default in Entry Detail's manual transaction picker with a one-tap `"Show excluded accounts (N)"` toggle for rare cross-card overrides.
+
 ## [1.0.3] (Build 4) — 2026-12-11
 
 ### Added
