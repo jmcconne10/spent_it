@@ -63,6 +63,17 @@ describe("createSessionStore", () => {
     await store.setExcludedAccountIds([]);
     expect(await store.getExcludedAccountIds()).toEqual([]);
   });
+
+  it("defaults confirmBeforeDelete to true and persists toggling it off and back on", async () => {
+    const store = createSessionStore(createMemorySecureStore());
+    expect(await store.getConfirmBeforeDelete()).toBe(true);
+
+    await store.setConfirmBeforeDelete(false);
+    expect(await store.getConfirmBeforeDelete()).toBe(false);
+
+    await store.setConfirmBeforeDelete(true);
+    expect(await store.getConfirmBeforeDelete()).toBe(true);
+  });
 });
 
 describe("unlockWithBiometrics", () => {
