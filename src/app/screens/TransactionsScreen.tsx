@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
+  FlatList,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,18 +17,20 @@ import {
   computeStatusCounts,
   extractAvailableCategories,
   filterTransactions,
+  type TransactionFilterState,
   type TransactionStatusFilter,
 } from "../transactionFilters.ts";
 
 export interface TransactionsScreenProps {
   notes: PurchaseNote[];
   categories: MonarchCategory[];
+  filter: TransactionFilterState;
+  onChangeFilter: (next: TransactionFilterState) => void;
   refreshing: boolean;
   captureToast: string | null;
   onRefresh: () => void;
   onSelectNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
-  onOpenMonarch: () => void;
 }
 
 const STATUS_PILLS: Array<{ key: TransactionStatusFilter; label: string }> = [
@@ -40,18 +43,14 @@ const STATUS_PILLS: Array<{ key: TransactionStatusFilter; label: string }> = [
 export function TransactionsScreen({
   notes,
   categories,
+  filter,
+  onChangeFilter,
   refreshing,
   captureToast,
   onRefresh,
   onSelectNote,
   onQuickAdd,
-  onOpenMonarch,
 }: TransactionsScreenProps) {
-  const [statusFilter, setStatusFilter] =
-    useState<TransactionStatusFilter>("all");
-  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-
   const categoryNameById = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
@@ -63,39 +62,34 @@ export function TransactionsScreen({
     [notes, categoryNameById]
   );
 
-  useEffect(() => {
-    if (
-      categoryFilter !== null &&
-      !availableCategories.includes(categoryFilter)
-    ) {
-      setCategoryFilter(null);
-    }
-  }, [availableCategories, categoryFilter]);
+  const effectiveCategory =
+    filter.category !== null && availableCategories.includes(filter.category)
+      ? filter.category
+      : null;
 
   const filteredNotes = useMemo(
     () =>
       filterTransactions(
         notes,
-        { status: statusFilter, category: categoryFilter, query },
+        {
+          status: filter.status,
+          category: effectiveCategory,
+          query: filter.query,
+        },
         categoryNameById
       ),
-    [notes, statusFilter, categoryFilter, query, categoryNameById]
+    [notes, filter.status, effectiveCategory, filter.query, categoryNameById]
   );
 
   const hasActiveFilters =
-    statusFilter !== "all" ||
-    categoryFilter !== null ||
-    query.trim().length > 0;
+    filter.status !== "all" ||
+    effectiveCategory !== null ||
+    filter.query.trim().length > 0;
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <View style={styles.headerBrand}>
-          <Text style={styles.headerTitle}>Transactions</Text>
-          <Pressable style={styles.monarchButton} onPress={onOpenMonarch}>
-            <Text style={styles.monarchButtonText}>Monarch ↗</Text>
-          </Pressable>
-        </View>
+        <Text style={styles.headerTitle}>Transactions</Text>
         <Pressable style={styles.addButton} onPress={onQuickAdd}>
           <Text style={styles.addButtonText}>+ Add</Text>
         </Pressable>
@@ -111,22 +105,13 @@ export function TransactionsScreen({
         <View style={styles.searchRow}>
           <TextInput
             style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
+            value={filter.query}
+            onChangeText={(query) => onChangeFilter({ ...filter, query })}
             placeholder="Search store, note, account, category…"
             placeholderTextColor={colors.textSecondary}
             clearButtonMode="while-editing"
             returnKeyType="search"
           />
-          {query.length > 0 ? (
-            <Pressable
-              style={styles.clearButton}
-              onPress={() => setQuery("")}
-              hitSlop={8}
-            >
-              <Text style={styles.clearButtonText}>Clear</Text>
-            </Pressable>
-          ) : null}
         </View>
 
         <ScrollView
@@ -135,7 +120,7 @@ export function TransactionsScreen({
           contentContainerStyle={styles.chipRow}
         >
           {STATUS_PILLS.map((pill) => {
-            const active = statusFilter === pill.key;
+            const active = filter.status === pill.key;
             const count = statusCounts[pill.key];
             const isAlert =
               pill.key === "needs_attention" && count > 0 && !active;
@@ -147,7 +132,9 @@ export function TransactionsScreen({
                   active && styles.chipActive,
                   isAlert && styles.chipAlert,
                 ]}
-                onPress={() => setStatusFilter(pill.key)}
+                onPress={() =>
+                  onChangeFilter({ ...filter, status: pill.key })
+                }
               >
                 <Text
                   style={[
@@ -172,26 +159,31 @@ export function TransactionsScreen({
             <Pressable
               style={[
                 styles.catChip,
-                categoryFilter === null && styles.catChipActive,
+                effectiveCategory === null && styles.catChipActive,
               ]}
-              onPress={() => setCategoryFilter(null)}
+              onPress={() => onChangeFilter({ ...filter, category: null })}
             >
               <Text
                 style={[
                   styles.catChipText,
-                  categoryFilter === null && styles.catChipTextActive,
+                  effectiveCategory === null && styles.catChipTextActive,
                 ]}
               >
                 All Categories
               </Text>
             </Pressable>
             {availableCategories.map((cat) => {
-              const active = categoryFilter === cat;
+              const active = effectiveCategory === cat;
               return (
                 <Pressable
                   key={cat}
                   style={[styles.catChip, active && styles.catChipActive]}
-                  onPress={() => setCategoryFilter(active ? null : cat)}
+                  onPress={() =>
+                    onChangeFilter({
+                      ...filter,
+                      category: active ? null : cat,
+                    })
+                  }
                 >
                   <Text
                     style={[
@@ -208,50 +200,51 @@ export function TransactionsScreen({
         ) : null}
       </View>
 
-      <ScrollView
+      <FlatList
+        data={filteredNotes}
+        keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
-      >
-        {notes.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No transactions logged yet</Text>
-            <Text style={styles.emptySubtitle}>
-              Say &quot;Hey Siri, log it in Spent It&quot; or tap + Add to
-              record a purchase.
-            </Text>
-          </View>
-        ) : filteredNotes.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No matching transactions</Text>
-            <Text style={styles.emptySubtitle}>
-              Try clearing a filter or searching for a different store or note.
-            </Text>
-            {hasActiveFilters ? (
-              <Pressable
-                style={styles.resetButton}
-                onPress={() => {
-                  setStatusFilter("all");
-                  setCategoryFilter(null);
-                  setQuery("");
-                }}
-              >
-                <Text style={styles.resetButtonText}>Reset filters</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : (
-          filteredNotes.map((note) => (
-            <NoteCard
-              key={note.id}
-              note={note}
-              categoryNameById={categoryNameById}
-              onPress={onSelectNote}
-            />
-          ))
+        renderItem={({ item }) => (
+          <NoteCard
+            note={item}
+            categoryNameById={categoryNameById}
+            onPress={onSelectNote}
+          />
         )}
-      </ScrollView>
+        ListEmptyComponent={
+          notes.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyTitle}>No transactions logged yet</Text>
+              <Text style={styles.emptySubtitle}>
+                Say &quot;Hey Siri, log it in Spent It&quot; or tap + Add to
+                record a purchase.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyTitle}>No matching transactions</Text>
+              <Text style={styles.emptySubtitle}>
+                Try clearing a filter or searching for a different store or
+                note.
+              </Text>
+              {hasActiveFilters ? (
+                <Pressable
+                  style={styles.resetButton}
+                  onPress={() =>
+                    onChangeFilter({ status: "all", category: null, query: "" })
+                  }
+                >
+                  <Text style={styles.resetButtonText}>Reset filters</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )
+        }
+      />
     </View>
   );
 }
@@ -271,28 +264,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  headerBrand: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-  },
   headerTitle: {
     fontSize: 22,
     fontWeight: "700",
     color: colors.textPrimary,
-  },
-  monarchButton: {
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radii.pill,
-  },
-  monarchButtonText: {
-    color: colors.accent,
-    fontWeight: "600",
-    fontSize: 13,
   },
   addButton: {
     backgroundColor: colors.accent,
@@ -329,7 +304,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: spacing.lg,
-    gap: spacing.sm,
   },
   searchInput: {
     flex: 1,
@@ -341,15 +315,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     fontSize: 14,
     color: colors.textPrimary,
-  },
-  clearButton: {
-    paddingHorizontal: 4,
-    paddingVertical: 6,
-  },
-  clearButtonText: {
-    color: colors.accent,
-    fontSize: 13,
-    fontWeight: "600",
   },
   chipRow: {
     paddingHorizontal: spacing.lg,
@@ -405,7 +370,9 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: spacing.lg,
-    gap: spacing.sm,
+  },
+  separator: {
+    height: spacing.sm,
   },
   emptyState: {
     paddingVertical: 48,

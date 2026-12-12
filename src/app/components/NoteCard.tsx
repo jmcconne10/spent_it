@@ -3,7 +3,10 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { NoteStatus, PurchaseNote } from "../../storage/types.ts";
 import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
-import { resolveNoteCategoryLabel } from "../transactionFilters.ts";
+import {
+  getStatusBucket,
+  resolveNoteCategoryLabel,
+} from "../transactionFilters.ts";
 
 export interface NoteCardProps {
   note: PurchaseNote;
@@ -14,10 +17,7 @@ export interface NoteCardProps {
 export function NoteCard({ note, categoryNameById, onPress }: NoteCardProps) {
   const badge = statusBadge(note.status);
   const categoryName = resolveNoteCategoryLabel(note, categoryNameById);
-  const isRed =
-    note.status === "matched_tie" ||
-    note.status === "needs_review" ||
-    note.status === "never_matched";
+  const isRed = getStatusBucket(note.status) === "needs_attention";
 
   const amountLabel =
     note.claim?.matchedAmount !== undefined

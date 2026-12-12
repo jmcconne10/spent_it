@@ -31,7 +31,6 @@ export interface SettingsScreenProps {
   onSaveTagOverride: (next: string | null) => Promise<void>;
   onImportBaseGuide: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onBack?: () => void;
 }
 
 export function SettingsScreen({
@@ -47,7 +46,6 @@ export function SettingsScreen({
   onSaveTagOverride,
   onImportBaseGuide,
   onSignOut,
-  onBack,
 }: SettingsScreenProps) {
   const [tagInput, setTagInput] = useState(tagOverride ?? "");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -139,17 +137,7 @@ export function SettingsScreen({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        {onBack ? (
-          <>
-            <Pressable onPress={onBack}>
-              <Text style={styles.backText}>← Back</Text>
-            </Pressable>
-            <Text style={styles.headerTitle}>Settings</Text>
-            <View style={{ width: 48 }} />
-          </>
-        ) : (
-          <Text style={styles.rootHeaderTitle}>Settings</Text>
-        )}
+        <Text style={styles.rootHeaderTitle}>Settings</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>

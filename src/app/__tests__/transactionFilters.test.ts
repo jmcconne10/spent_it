@@ -125,6 +125,12 @@ describe("transactionFilters", () => {
       "Groceries",
       "Uncategorized",
     ]);
+
+    // When Monarch categories haven't loaded yet, do not surface a synthetic "Categorized" chip
+    expect(extractAvailableCategories(sampleNotes, new Map())).toEqual([
+      "Christmas",
+      "Uncategorized",
+    ]);
   });
 
   it("combines status, category, and search query filters and sorts newest first", () => {

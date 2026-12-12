@@ -20,6 +20,7 @@ export interface TransactionStatusCounts {
 }
 
 export const UNCATEGORIZED_LABEL = "Uncategorized";
+const UNKNOWN_CATEGORIZED_LABEL = "Categorized";
 
 export function getStatusBucket(
   status: NoteStatus
@@ -48,7 +49,7 @@ export function resolveNoteCategoryLabel(
   if (!resolvedId) {
     return UNCATEGORIZED_LABEL;
   }
-  return categoryNameById.get(resolvedId) ?? "Categorized";
+  return categoryNameById.get(resolvedId) ?? UNKNOWN_CATEGORIZED_LABEL;
 }
 
 export function computeStatusCounts(
@@ -77,7 +78,7 @@ export function extractAvailableCategories(
     const label = resolveNoteCategoryLabel(note, categoryNameById);
     if (label === UNCATEGORIZED_LABEL) {
       hasUncategorized = true;
-    } else {
+    } else if (label !== UNKNOWN_CATEGORIZED_LABEL) {
       names.add(label);
     }
   }

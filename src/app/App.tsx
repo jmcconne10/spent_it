@@ -54,6 +54,7 @@ import { QuickAddScreen } from "./screens/QuickAddScreen.tsx";
 import { SettingsScreen } from "./screens/SettingsScreen.tsx";
 import { TransactionsScreen } from "./screens/TransactionsScreen.tsx";
 import { colors } from "./theme.ts";
+import type { TransactionFilterState } from "./transactionFilters.ts";
 
 type OverlayScreen =
   | { name: "detail"; noteId: string }
@@ -67,6 +68,12 @@ export function App() {
   const [monarch, setMonarch] = useState<MonarchClient | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("home");
   const [overlay, setOverlay] = useState<OverlayScreen | null>(null);
+  const [transactionFilter, setTransactionFilter] =
+    useState<TransactionFilterState>({
+      status: "all",
+      category: null,
+      query: "",
+    });
   const [allNotes, setAllNotes] = useState<PurchaseNote[]>([]);
   const [sections, setSections] = useState<HomeSections>({
     needsAttention: [],
@@ -442,6 +449,8 @@ export function App() {
                 <TransactionsScreen
                   notes={allNotes}
                   categories={categories}
+                  filter={transactionFilter}
+                  onChangeFilter={setTransactionFilter}
                   refreshing={refreshing}
                   captureToast={captureToast}
                   onRefresh={() => void runFullSync(runtime, monarch)}
@@ -450,7 +459,6 @@ export function App() {
                     setOverlay({ name: "detail", noteId: note.id });
                   }}
                   onQuickAdd={() => setOverlay({ name: "quick_add" })}
-                  onOpenMonarch={() => void openMonarchApp(Linking)}
                 />
               ) : activeTab === "settings" ? (
                 <SettingsScreen
@@ -494,6 +502,11 @@ export function App() {
                     setMonarch(freshClient);
                     setActiveTab("home");
                     setOverlay(null);
+                    setTransactionFilter({
+                      status: "all",
+                      category: null,
+                      query: "",
+                    });
                   }}
                 />
               ) : (
