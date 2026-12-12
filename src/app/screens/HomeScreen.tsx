@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -16,17 +16,19 @@ import type {
 } from "../../motivation/types.ts";
 import type {
   HomeSections,
-  NoteStatus,
   PurchaseNote,
   SyncMetadata,
 } from "../../storage/types.ts";
 import { ClearMonthCard } from "../components/ClearMonthCard.tsx";
-import { formatShortIsoDate } from "../formatDate.ts";
+import { NoteCard } from "../components/NoteCard.tsx";
 import { colors, radii, spacing } from "../theme.ts";
+import { getStatusBucket } from "../transactionFilters.ts";
 import { APP_VERSION_LABEL } from "../version.ts";
 
 export interface HomeScreenProps {
   sections: HomeSections;
+  waitingNotes: PurchaseNote[];
+  totalNotesCount: number;
   categories: MonarchCategory[];
   syncMetadata: SyncMetadata;
   authExpired: boolean;
@@ -43,13 +45,15 @@ export interface HomeScreenProps {
   onRefresh: () => void;
   onSelectNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
-  onOpenSettings: () => void;
+  onViewAllTransactions: () => void;
   onOpenMonarch: () => void;
   onReLogin: () => void;
 }
 
 export function HomeScreen({
   sections,
+  waitingNotes,
+  totalNotesCount,
   categories,
   syncMetadata,
   authExpired,
@@ -66,16 +70,20 @@ export function HomeScreen({
   onRefresh,
   onSelectNote,
   onQuickAdd,
-  onOpenSettings,
+  onViewAllTransactions,
   onOpenMonarch,
   onReLogin,
 }: HomeScreenProps) {
-  const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+  const categoryNameById = useMemo(
+    () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories]
+  );
 
-  const hasAnyNotes =
-    sections.needsAttention.length > 0 ||
-    sections.today.length > 0 ||
-    sections.recent.length > 0;
+  const hasAnyNotes = totalNotesCount > 0;
+  const todayMatched = useMemo(
+    () => sections.today.filter((n) => getStatusBucket(n.status) !== "waiting"),
+    [sections.today]
+  );
 
   return (
     <View style={styles.container}>
@@ -89,14 +97,9 @@ export function HomeScreen({
             <Text style={styles.monarchButtonText}>Monarch ↗</Text>
           </Pressable>
         </View>
-        <View style={styles.headerActions}>
-          <Pressable style={styles.iconButton} onPress={onQuickAdd}>
-            <Text style={styles.addButtonText}>+ Add</Text>
-          </Pressable>
-          <Pressable style={styles.settingsButton} onPress={onOpenSettings}>
-            <Text style={styles.settingsButtonText}>Settings</Text>
-          </Pressable>
-        </View>
+        <Pressable style={styles.iconButton} onPress={onQuickAdd}>
+          <Text style={styles.addButtonText}>+ Add</Text>
+        </Pressable>
       </View>
 
       {syncMetadata.lastSyncError ? (
@@ -160,22 +163,33 @@ export function HomeScreen({
           </View>
         ) : null}
 
-        {sections.today.length > 0 ? (
+        {waitingNotes.length > 0 ? (
           <SectionBlock
-            title="Today"
-            notes={sections.today}
+            title="Waiting for Match"
+            notes={waitingNotes}
             categoryNameById={categoryNameById}
             onSelectNote={onSelectNote}
           />
         ) : null}
 
-        {sections.recent.length > 0 ? (
+        {todayMatched.length > 0 ? (
           <SectionBlock
-            title="Recent"
-            notes={sections.recent}
+            title="Today"
+            notes={todayMatched}
             categoryNameById={categoryNameById}
             onSelectNote={onSelectNote}
           />
+        ) : null}
+
+        {hasAnyNotes ? (
+          <Pressable
+            style={styles.viewAllButton}
+            onPress={onViewAllTransactions}
+          >
+            <Text style={styles.viewAllButtonText}>
+              View all transactions ({totalNotesCount}) →
+            </Text>
+          </Pressable>
         ) : null}
       </ScrollView>
     </View>
@@ -190,107 +204,22 @@ function SectionBlock({
 }: {
   title: string;
   notes: PurchaseNote[];
-  categoryNameById: Map<string, string>;
+  categoryNameById: ReadonlyMap<string, string>;
   onSelectNote: (note: PurchaseNote) => void;
 }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
-      {notes.map((note) => {
-        const badge = statusBadge(note.status);
-        const resolvedCatId =
-          note.claim?.matchedCategoryId ?? note.primaryCategoryId;
-        const categoryName =
-          note.claim?.matchedCategoryName ??
-          (resolvedCatId
-            ? (categoryNameById.get(resolvedCatId) ?? "Categorized")
-            : "Uncategorized");
-        const isRed =
-          note.status === "matched_tie" ||
-          note.status === "needs_review" ||
-          note.status === "never_matched";
-
-        const amountLabel =
-          note.claim?.matchedAmount !== undefined
-            ? `$${Math.abs(note.claim.matchedAmount).toFixed(2)}`
-            : note.approximateAmount !== null
-              ? `~$${note.approximateAmount.toFixed(2)}`
-              : "";
-
-        const monarchSublineParts: string[] = [];
-        if (note.claim?.matchedAccountName) {
-          monarchSublineParts.push(note.claim.matchedAccountName);
-        }
-        if (note.claim?.matchedDate) {
-          monarchSublineParts.push(formatShortIsoDate(note.claim.matchedDate));
-        }
-        if (note.claim?.matchedPending) {
-          monarchSublineParts.push("Pending");
-        }
-        const monarchSubline = monarchSublineParts.join(" • ");
-
-        return (
-          <Pressable
-            key={note.id}
-            style={[styles.card, isRed && styles.cardRed]}
-            onPress={() => onSelectNote(note)}
-          >
-            <View style={styles.cardTop}>
-              <Text style={styles.storeName} numberOfLines={1}>
-                {note.store ?? note.claim?.matchedMerchantName ?? "Pending parse"}
-              </Text>
-              <Text style={styles.amount}>{amountLabel}</Text>
-            </View>
-            <Text style={styles.noteText} numberOfLines={2}>
-              {note.conciseNote ?? note.rawText}
-            </Text>
-            {monarchSubline ? (
-              <Text style={styles.monarchSubline} numberOfLines={1}>
-                {monarchSubline}
-              </Text>
-            ) : null}
-            <View style={styles.cardBottom}>
-              <Text style={styles.categoryText}>{categoryName}</Text>
-              <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-                <Text style={[styles.badgeText, { color: badge.fg }]}>
-                  {badge.label}
-                </Text>
-              </View>
-            </View>
-          </Pressable>
-        );
-      })}
+      {notes.map((note) => (
+        <NoteCard
+          key={note.id}
+          note={note}
+          categoryNameById={categoryNameById}
+          onPress={onSelectNote}
+        />
+      ))}
     </View>
   );
-}
-
-function statusBadge(status: NoteStatus): {
-  label: string;
-  bg: string;
-  fg: string;
-} {
-  switch (status) {
-    case "matched":
-      return { label: "Matched", bg: colors.successBg, fg: colors.success };
-    case "matched_tie":
-      return { label: "Tie — check", bg: colors.dangerBg, fg: colors.danger };
-    case "needs_review":
-      return { label: "Needs review", bg: colors.dangerBg, fg: colors.danger };
-    case "never_matched":
-      return {
-        label: "Never matched",
-        bg: colors.dangerBg,
-        fg: colors.danger,
-      };
-    case "raw_pending_parse":
-      return { label: "Parsing…", bg: colors.warningBg, fg: colors.warning };
-    case "parsed_pending_match":
-      return {
-        label: "Waiting for match",
-        bg: colors.warningBg,
-        fg: colors.warning,
-      };
-  }
 }
 
 function formatTimestamp(iso: string): string {
@@ -346,11 +275,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     fontSize: 13,
   },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-  },
   iconButton: {
     backgroundColor: colors.accent,
     paddingHorizontal: spacing.md,
@@ -360,17 +284,6 @@ const styles = StyleSheet.create({
   addButtonText: {
     color: colors.accentText,
     fontWeight: "600",
-    fontSize: 14,
-  },
-  settingsButton: {
-    backgroundColor: colors.surfaceMuted,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    borderRadius: radii.pill,
-  },
-  settingsButtonText: {
-    color: colors.textPrimary,
-    fontWeight: "500",
     fontSize: 14,
   },
   banner: {
@@ -450,61 +363,18 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginBottom: 2,
   },
-  card: {
+  viewAllButton: {
     backgroundColor: colors.surface,
     borderRadius: radii.md,
-    padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
-    gap: 6,
-  },
-  cardRed: {
-    borderColor: colors.danger,
-    backgroundColor: colors.dangerBg,
-  },
-  cardTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+    paddingVertical: 14,
+    paddingHorizontal: spacing.md,
     alignItems: "center",
   },
-  storeName: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: colors.textPrimary,
-    flex: 1,
-  },
-  amount: {
-    fontSize: 15,
-    fontWeight: "600",
-    color: colors.textPrimary,
-    marginLeft: spacing.sm,
-  },
-  noteText: {
+  viewAllButtonText: {
+    color: colors.accent,
     fontSize: 14,
-    color: colors.textSecondary,
-  },
-  monarchSubline: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: colors.textSecondary,
-  },
-  cardBottom: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 2,
-  },
-  categoryText: {
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-  },
-  badgeText: {
-    fontSize: 12,
     fontWeight: "600",
   },
 });
