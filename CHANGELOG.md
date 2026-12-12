@@ -3,6 +3,19 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] (Build 3) — 2026-12-11
+
+### Added
+- **Clear Month ring & Noted Weeks motivation system:** Shared household **Clear Month** ring (counting pending and posted eligible Monarch purchases `≥ $5`, excluding recurring bills, utilities, housing, insurance, taxes, transfers, and card payments; `80%` goal, `< 5` charge ratio view, 7-day unmatched credit, and 1st-of-month **Monthly Recap** with "mystery charges solved") paired with personal, local-only **Noted Weeks** (Monday–Sunday run, 1 auto-applied monthly pass, 3-day backdated late repair, zero guilt copy, and zero motivation push notifications).
+- **Native iOS WidgetKit widgets (`SpentItWidgets`):** Circular **Lock Screen** widget (`accessoryCircular`) and small/medium **Home Screen** widgets (`systemSmall`, `systemMedium`) reading a shared App Group snapshot (`group.com.joemcconnell.spentit/widget_state.json`) updated immediately on capture, foreground sync, and Background App Refresh.
+- **Instant capture feedback:** Native iOS success haptic on Quick Add and Siri/Shortcuts capture, immediate `"Noted · N weeks running"` / `"Noted"` confirmation (toggleable in Settings), and gentle ring-closed pulse animation.
+- **Settings motivation controls & 30-day metrics:** Kill switch to hide the weekly run (keeping only the shared ring), capture confirmation toggle, online-orders toggle, adjustable monthly goal `%` and minimum `$` amount, excluded merchants list, and a collapsed **30-Day Habit Metrics** section with Share/Export.
+- **3-tab bottom navigation & Transactions screen:** Dedicated **Home**, **Transactions** (with red `Needs Attention` count badge), and **Settings** tabs. **Transactions** provides a virtualized, newest-first log with combinable search, toggleable `Needs Attention` / `Waiting` / `Matched` status pills, and category filter chips.
+
+### Changed
+- **Calmer Home screen:** Streamlined top header (`Spent It`, `Monarch ↗`, `+ Add`) and focused Home layout showing **Needs Attention**, **Monthly Recap**, **Clear Month + Noted Weeks**, **Waiting for Match**, **Today**, and a quick **View all transactions** jump link.
+- **Monarch transaction metadata:** Queries `isRecurring` and `category { group { id name type } }` on Monarch transactions to power household eligibility without a backend.
+
 ## [1.0.1] (Build 2) — 2026-12-07
 
 ### Added
