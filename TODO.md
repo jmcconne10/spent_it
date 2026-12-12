@@ -8,7 +8,6 @@ Tell the agent *"add X to TODO"* or *"triage TODO"* anytime to log or work throu
 
 ## Polish & v1.x Improvements
 - [ ] **Customize base category guide** — tailor the starter `base-category-guide.md` to Joe & Robin's exact 44 Monarch categories so on-device Apple Intelligence and Gemini pick categories even more accurately.
-- [ ] **Scoring & motivation system** — add lightweight gamification to encourage logging every purchase: e.g., a logging **streak** (consecutive purchases logged or active days) and a **monthly score/summary** (number of linked/matched entries or accuracy/coverage rate for the current month).
 - [ ] **Improve record editing in Spent It** — expand/clarify editing an entry in Spent It (beyond Store / Amount / Note / Category on Entry Detail — e.g., editing purchase date, editing raw text / re-running AI parse, or making edit controls more discoverable).
 
 ## Ops & Household Rollout
@@ -23,6 +22,7 @@ Tell the agent *"add X to TODO"* or *"triage TODO"* anytime to log or work throu
 - [ ] Cash purchase tracking
 
 ## Done
+- [x] Clear Month ring + Noted Weeks motivation system with Lock Screen / Home Screen WidgetKit widgets, capture haptics, kill switch, and 30-day metrics (`v1.0.2`)
 - [x] Improve multi-match / tie UI details (`v1.0.1`)
 - [x] Show matched Monarch transaction details (account, exact amount, date, assigned category) with live refresh & backfill (`v1.0.1`)
 - [x] Dispute / unlink wrong match with pre-claim revert and per-note exclusion list (`v1.0.1`)

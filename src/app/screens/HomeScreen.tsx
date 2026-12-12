@@ -9,11 +9,18 @@ import {
 } from "react-native";
 import type { MonarchCategory } from "../../monarch/types.ts";
 import type {
+  ClearMonthSummary,
+  MonthRecap,
+  MotivationBanner,
+  NotedWeeksState,
+} from "../../motivation/types.ts";
+import type {
   HomeSections,
   NoteStatus,
   PurchaseNote,
   SyncMetadata,
 } from "../../storage/types.ts";
+import { ClearMonthCard } from "../components/ClearMonthCard.tsx";
 import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
 import { APP_VERSION_LABEL } from "../version.ts";
@@ -24,6 +31,15 @@ export interface HomeScreenProps {
   syncMetadata: SyncMetadata;
   authExpired: boolean;
   refreshing: boolean;
+  clearMonth: ClearMonthSummary | null;
+  weeksState: NotedWeeksState;
+  showWeeklyRun: boolean;
+  motivationBanners: MotivationBanner[];
+  monthRecap: MonthRecap | null;
+  captureToast: string | null;
+  todayIsoDate: string;
+  onDismissBanner: (id: string) => void;
+  onDismissRecap: (monthKey: string) => void;
   onRefresh: () => void;
   onSelectNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
@@ -38,6 +54,15 @@ export function HomeScreen({
   syncMetadata,
   authExpired,
   refreshing,
+  clearMonth,
+  weeksState,
+  showWeeklyRun,
+  motivationBanners,
+  monthRecap,
+  captureToast,
+  todayIsoDate,
+  onDismissBanner,
+  onDismissRecap,
   onRefresh,
   onSelectNote,
   onQuickAdd,
@@ -92,22 +117,18 @@ export function HomeScreen({
         </View>
       ) : null}
 
+      {captureToast ? (
+        <View style={styles.captureToast}>
+          <Text style={styles.captureToastText}>{captureToast}</Text>
+        </View>
+      ) : null}
+
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
       >
-        {!hasAnyNotes ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyTitle}>No purchases logged yet</Text>
-            <Text style={styles.emptySubtitle}>
-              Say &quot;Hey Siri, Spent It&quot; or tap + Add to record a
-              purchase.
-            </Text>
-          </View>
-        ) : null}
-
         {sections.needsAttention.length > 0 ? (
           <SectionBlock
             title="Needs Attention"
@@ -115,6 +136,28 @@ export function HomeScreen({
             categoryNameById={categoryNameById}
             onSelectNote={onSelectNote}
           />
+        ) : null}
+
+        <ClearMonthCard
+          clearMonth={clearMonth}
+          weeksState={weeksState}
+          showWeeklyRun={showWeeklyRun}
+          banners={motivationBanners}
+          recap={monthRecap}
+          todayIsoDate={todayIsoDate}
+          syncFailed={Boolean(syncMetadata.lastSyncError)}
+          onDismissBanner={onDismissBanner}
+          onDismissRecap={onDismissRecap}
+        />
+
+        {!hasAnyNotes ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>No purchases logged yet</Text>
+            <Text style={styles.emptySubtitle}>
+              Say &quot;Hey Siri, log it in Spent It&quot; or tap + Add to
+              record a purchase.
+            </Text>
+          </View>
         ) : null}
 
         {sections.today.length > 0 ? (
@@ -363,6 +406,19 @@ const styles = StyleSheet.create({
     color: colors.accentText,
     fontSize: 13,
     fontWeight: "600",
+  },
+  captureToast: {
+    backgroundColor: "#ECFDF5",
+    borderBottomWidth: 1,
+    borderBottomColor: "#A7F3D0",
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 8,
+  },
+  captureToastText: {
+    color: "#15803D",
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
   },
   scrollContent: {
     padding: spacing.lg,

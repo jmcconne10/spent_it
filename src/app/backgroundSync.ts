@@ -1,5 +1,7 @@
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
+import { refreshMotivationFromMonarch } from "../motivation/motivationStore.ts";
+import { appLog } from "./debugLog.ts";
 import { getAppRuntime } from "./runtime.ts";
 
 export const BACKGROUND_SYNC_TASK = "SPENT_IT_BACKGROUND_SYNC";
@@ -15,6 +17,16 @@ TaskManager.defineTask(BACKGROUND_SYNC_TASK, async () => {
     const monarch = await runtime.createMonarch(token);
     const sync = runtime.createSync(monarch);
     const result = await sync.runSync();
+    if (result.ok) {
+      await refreshMotivationFromMonarch({
+        monarch,
+        repo: runtime.repo,
+        motivationStore: runtime.motivationStore,
+        syncWidgetSnapshot: (snap) =>
+          runtime.feedback.syncWidgetSnapshot(snap),
+        onLog: appLog,
+      });
+    }
     return result.ok
       ? BackgroundTask.BackgroundTaskResult.Success
       : BackgroundTask.BackgroundTaskResult.Failed;

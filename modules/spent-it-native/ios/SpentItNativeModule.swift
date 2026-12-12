@@ -1,13 +1,20 @@
 import ExpoModulesCore
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 private enum SpentItAppGroup {
   static let identifier = "group.com.joemcconnell.spentit"
   static let inboxFolderName = "pending_captures"
+  static let widgetSnapshotFileName = "widget_state.json"
 
-  static func inboxDirectoryURL() throws -> URL {
+  static func containerURL() throws -> URL {
     guard
-      let containerURL = FileManager.default.containerURL(
+      let url = FileManager.default.containerURL(
         forSecurityApplicationGroupIdentifier: identifier
       )
     else {
@@ -17,8 +24,11 @@ private enum SpentItAppGroup {
         userInfo: [NSLocalizedDescriptionKey: "App Group container unavailable."]
       )
     }
+    return url
+  }
 
-    let inboxURL = containerURL.appendingPathComponent(inboxFolderName, isDirectory: true)
+  static func inboxDirectoryURL() throws -> URL {
+    let inboxURL = try containerURL().appendingPathComponent(inboxFolderName, isDirectory: true)
     if !FileManager.default.fileExists(atPath: inboxURL.path) {
       try FileManager.default.createDirectory(
         at: inboxURL,
@@ -26,6 +36,10 @@ private enum SpentItAppGroup {
       )
     }
     return inboxURL
+  }
+
+  static func widgetSnapshotURL() throws -> URL {
+    return try containerURL().appendingPathComponent(widgetSnapshotFileName, isDirectory: false)
   }
 }
 
@@ -148,6 +162,33 @@ public final class SpentItNativeModule: Module {
       if FileManager.default.fileExists(atPath: fileURL.path) {
         try FileManager.default.removeItem(at: fileURL)
       }
+    }
+
+    AsyncFunction("triggerSuccessHaptic") { () async in
+      #if canImport(UIKit)
+      await MainActor.run {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        generator.notificationOccurred(.success)
+      }
+      #endif
+    }
+
+    AsyncFunction("writeWidgetSnapshot") { (json: String) throws in
+      let fileURL = try SpentItAppGroup.widgetSnapshotURL()
+      guard let data = json.data(using: .utf8) else {
+        throw NSError(
+          domain: "SpentItNative",
+          code: 4,
+          userInfo: [NSLocalizedDescriptionKey: "Invalid UTF-8 widget snapshot."]
+        )
+      }
+      try data.write(to: fileURL, options: .atomic)
+      #if canImport(WidgetKit)
+      if #available(iOS 14.0, *) {
+        WidgetCenter.shared.reloadAllTimelines()
+      }
+      #endif
     }
   }
 }

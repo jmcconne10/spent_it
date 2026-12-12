@@ -167,6 +167,13 @@ export function createNoteRepository(
       return rows.map(rowToNote);
     },
 
+    async listAll(): Promise<PurchaseNote[]> {
+      const rows = await sql.all<NoteRow>(
+        "SELECT * FROM purchase_notes ORDER BY captured_at DESC"
+      );
+      return rows.map(rowToNote);
+    },
+
     async getHomeSections(todayIsoDate: string): Promise<HomeSections> {
       const rows = await sql.all<NoteRow>(
         "SELECT * FROM purchase_notes ORDER BY captured_at DESC"

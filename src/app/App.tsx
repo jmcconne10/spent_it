@@ -11,6 +11,29 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import type { MonarchCategory, MonarchClient } from "../monarch/types.ts";
+import {
+  DEFAULT_MOTIVATION_SETTINGS,
+  getMonthDateBounds,
+  getPreviousMonthKey,
+} from "../motivation/clearMonth.ts";
+import { computeThirtyDayMetrics } from "../motivation/metrics.ts";
+import {
+  buildWidgetSnapshot,
+  getLocalIsoDate,
+  refreshMotivationFromMonarch,
+} from "../motivation/motivationStore.ts";
+import {
+  buildActiveMotivationBanners,
+  computeNotedWeeks,
+} from "../motivation/notedWeeks.ts";
+import type {
+  ClearMonthSummary,
+  MonthRecap,
+  MotivationBanner,
+  MotivationSettings,
+  NotedWeeksState,
+  ThirtyDayMetrics,
+} from "../motivation/types.ts";
 import type { ParserEngine } from "../parser/types.ts";
 import type {
   HomeSections,
@@ -19,7 +42,7 @@ import type {
 } from "../storage/types.ts";
 import { unlockWithBiometrics } from "./authSession.ts";
 import { registerBackgroundSync } from "./backgroundSync.ts";
-import { getAppLogs } from "./debugLog.ts";
+import { appLog, getAppLogs } from "./debugLog.ts";
 import { openMonarchApp, openMonarchTransaction } from "./monarchLinks.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
 import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
@@ -61,7 +84,41 @@ export function App() {
   const [tagOverride, setTagOverride] = useState<string | null>(null);
   const [activeEngine, setActiveEngine] = useState<ParserEngine>("gemini");
   const [baseGuide, setBaseGuide] = useState("");
+  const [motivationSettings, setMotivationSettings] =
+    useState<MotivationSettings>(DEFAULT_MOTIVATION_SETTINGS);
+  const [clearMonth, setClearMonth] = useState<ClearMonthSummary | null>(null);
+  const [weeksState, setWeeksState] = useState<NotedWeeksState>(() =>
+    computeNotedWeeks([], getLocalIsoDate())
+  );
+  const [motivationBanners, setMotivationBanners] = useState<
+    MotivationBanner[]
+  >([]);
+  const [monthRecap, setMonthRecap] = useState<MonthRecap | null>(null);
+  const [captureToast, setCaptureToast] = useState<string | null>(null);
+  const [todayIsoDate, setTodayIsoDate] = useState<string>(() =>
+    getLocalIsoDate()
+  );
   const appStateRef = useRef(AppState.currentState);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showCaptureToast = useCallback((message: string) => {
+    setCaptureToast(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setCaptureToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const attemptUnlock = useCallback(async (rt: AppRuntime) => {
     setUnlockError(null);
@@ -75,21 +132,91 @@ export function App() {
   }, []);
 
   const reloadLocalState = useCallback(async (rt: AppRuntime) => {
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const [nextSections, nextMeta, nextGuide, nextOverride, engine] =
-      await Promise.all([
-        rt.repo.getHomeSections(todayIso),
-        rt.repo.getSyncMetadata(),
-        rt.guideStore.getBaseGuide(),
-        rt.sessionStore.getTagNameOverride(),
-        rt.parser.getActiveEngine(),
-      ]);
+    const now = new Date();
+    const localDate = getLocalIsoDate(now);
+    const nowIso = now.toISOString();
+    const prevMonthKey = getPreviousMonthKey(localDate.slice(0, 7));
+
+    const [
+      nextSections,
+      nextMeta,
+      nextGuide,
+      nextOverride,
+      engine,
+      allNotes,
+      nextSettings,
+      dismissedBanners,
+      dismissedRecapMonth,
+      cachedClearMonth,
+      cachedRecap,
+    ] = await Promise.all([
+      rt.repo.getHomeSections(localDate),
+      rt.repo.getSyncMetadata(),
+      rt.guideStore.getBaseGuide(),
+      rt.sessionStore.getTagNameOverride(),
+      rt.parser.getActiveEngine(),
+      rt.repo.listAll(),
+      rt.motivationStore.getSettings(),
+      rt.motivationStore.getDismissedBannerIds(),
+      rt.motivationStore.getLastDismissedRecapMonth(),
+      rt.motivationStore.getCachedClearMonth(),
+      rt.motivationStore.getCachedRecap(),
+    ]);
+
+    const nextWeeksState = computeNotedWeeks(allNotes, localDate);
+    const nextBanners = buildActiveMotivationBanners({
+      totalNotesCount: allNotes.length,
+      weeksState: nextWeeksState,
+      clearMonth: cachedClearMonth,
+      showWeeklyRun: nextSettings.showWeeklyRun,
+      dismissedBannerIds: dismissedBanners,
+    });
+    const activeRecap =
+      cachedRecap &&
+      cachedRecap.monthKey === prevMonthKey &&
+      dismissedRecapMonth !== prevMonthKey &&
+      cachedRecap.purchasesExplained > 0
+        ? cachedRecap
+        : null;
+
+    setTodayIsoDate(localDate);
     setSections(nextSections);
     setSyncMetadata(nextMeta);
     setBaseGuide(nextGuide);
     setTagOverride(nextOverride);
     setActiveEngine(engine);
+    setMotivationSettings(nextSettings);
+    setClearMonth(cachedClearMonth);
+    setWeeksState(nextWeeksState);
+    setMotivationBanners(nextBanners);
+    setMonthRecap(activeRecap);
+
+    const snapshot = buildWidgetSnapshot({
+      nowIso,
+      settings: nextSettings,
+      weeksState: nextWeeksState,
+      clearMonth: cachedClearMonth,
+      notes: allNotes,
+    });
+    void rt.feedback.syncWidgetSnapshot(snapshot).catch(() => {});
   }, []);
+
+  const refreshClearMonthFromMonarch = useCallback(
+    async (
+      rt: AppRuntime,
+      client: MonarchClient,
+      overrideSettings?: MotivationSettings
+    ) => {
+      await refreshMotivationFromMonarch({
+        monarch: client,
+        repo: rt.repo,
+        motivationStore: rt.motivationStore,
+        overrideSettings,
+        onLog: appLog,
+      });
+    },
+    []
+  );
 
   const runFullSync = useCallback(
     async (rt: AppRuntime, client: MonarchClient) => {
@@ -112,13 +239,48 @@ export function App() {
           } catch {
             // Keep existing cached metadata on transient follow-up fetch errors.
           }
+          await refreshClearMonthFromMonarch(rt, client);
         }
         await reloadLocalState(rt);
       } finally {
         setRefreshing(false);
       }
     },
-    [reloadLocalState]
+    [refreshClearMonthFromMonarch, reloadLocalState]
+  );
+
+  const loadThirtyDayMetrics = useCallback(
+    async (rt: AppRuntime, client: MonarchClient): Promise<ThirtyDayMetrics> => {
+      const now = new Date();
+      const localDate = getLocalIsoDate(now);
+      const currentMonthKey = localDate.slice(0, 7);
+      const prevMonthKey = getPreviousMonthKey(currentMonthKey);
+      const currentBounds = getMonthDateBounds(currentMonthKey);
+      const prevBounds = getMonthDateBounds(prevMonthKey);
+
+      const [settings, allNotes, currentTxns, prevTxns] = await Promise.all([
+        rt.motivationStore.getSettings(),
+        rt.repo.listAll(),
+        client.getTransactions({
+          startDate: currentBounds.startDate,
+          endDate: currentBounds.endDate,
+        }),
+        client.getTransactions({
+          startDate: prevBounds.startDate,
+          endDate: prevBounds.endDate,
+        }),
+      ]);
+
+      return computeThirtyDayMetrics({
+        nowIso: now.toISOString(),
+        currentMonthKey,
+        currentMonthTransactions: currentTxns,
+        previousMonthTransactions: prevTxns,
+        localNotes: allNotes,
+        settings,
+      });
+    },
+    []
   );
 
   // Initial startup
@@ -195,10 +357,25 @@ export function App() {
         ) : screen.name === "quick_add" ? (
           <QuickAddScreen
             onSaveRawNote={async (rawText) => {
+              const wasFirstOfWeek = !weeksState.currentWeekNoted;
               await runtime.repo.createRawNote({
                 rawText,
                 capturedAt: new Date().toISOString(),
               });
+              void runtime.feedback.triggerSuccessHaptic().catch(() => {});
+              if (motivationSettings.showCaptureConfirmation) {
+                const nextRun = wasFirstOfWeek
+                  ? weeksState.currentRun + 1
+                  : weeksState.currentRun;
+                const unit = nextRun === 1 ? "week" : "weeks";
+                showCaptureToast(
+                  wasFirstOfWeek &&
+                    motivationSettings.showWeeklyRun &&
+                    nextRun > 0
+                    ? `Noted · ${nextRun} ${unit} running`
+                    : "Noted"
+                );
+              }
               await reloadLocalState(runtime);
               void runFullSync(runtime, monarch);
             }}
@@ -212,6 +389,16 @@ export function App() {
             activeEngine={activeEngine}
             baseCategoryGuide={baseGuide}
             logs={getAppLogs()}
+            motivationSettings={motivationSettings}
+            onSaveMotivationSettings={async (next) => {
+              await runtime.motivationStore.saveSettings(next);
+              setMotivationSettings(next);
+              await refreshClearMonthFromMonarch(runtime, monarch, next);
+              await reloadLocalState(runtime);
+            }}
+            onLoadThirtyDayMetrics={() =>
+              loadThirtyDayMetrics(runtime, monarch)
+            }
             onSaveTagOverride={async (next) => {
               await runtime.sessionStore.setTagNameOverride(next);
               setTagOverride(next);
@@ -296,6 +483,23 @@ export function App() {
             syncMetadata={syncMetadata}
             authExpired={authExpired}
             refreshing={refreshing}
+            clearMonth={clearMonth}
+            weeksState={weeksState}
+            showWeeklyRun={motivationSettings.showWeeklyRun}
+            motivationBanners={motivationBanners}
+            monthRecap={monthRecap}
+            captureToast={captureToast}
+            todayIsoDate={todayIsoDate}
+            onDismissBanner={(id) => {
+              void runtime.motivationStore
+                .dismissBanner(id)
+                .then(() => reloadLocalState(runtime));
+            }}
+            onDismissRecap={(monthKey) => {
+              void runtime.motivationStore
+                .dismissRecapMonth(monthKey)
+                .then(() => reloadLocalState(runtime));
+            }}
             onRefresh={() => void runFullSync(runtime, monarch)}
             onSelectNote={(note) => {
               setSelectedNote(note);

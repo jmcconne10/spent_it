@@ -71,6 +71,7 @@ const TRANSACTION_FIELDS = `
   id
   amount
   pending
+  isRecurring
   date
   notes
   needsReview
@@ -85,6 +86,11 @@ const TRANSACTION_FIELDS = `
   category {
     id
     name
+    group {
+      id
+      name
+      type
+    }
   }
   tags {
     id
@@ -149,11 +155,16 @@ interface RawMonarchTransaction {
   date: string;
   amount: number;
   pending: boolean;
+  isRecurring?: boolean | null;
   notes?: string | null;
   needsReview?: boolean | null;
   account?: { id?: string; displayName?: string | null } | null;
   merchant?: { id?: string; name?: string | null } | null;
-  category?: { id?: string; name?: string | null } | null;
+  category?: {
+    id?: string;
+    name?: string | null;
+    group?: { id?: string; name?: string | null; type?: string | null } | null;
+  } | null;
   tags?: Array<{ id: string; name: string; color?: string | null }> | null;
 }
 
@@ -489,10 +500,13 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
     date: raw.date,
     amount: raw.amount,
     pending: raw.pending,
+    isRecurring: raw.isRecurring ?? false,
     accountName: raw.account?.displayName ?? null,
     merchantName: raw.merchant?.name ?? "",
     categoryId: raw.category?.id ?? null,
     categoryName: raw.category?.name ?? null,
+    categoryGroupName: raw.category?.group?.name ?? null,
+    categoryGroupType: raw.category?.group?.type ?? null,
     notes: raw.notes ?? "",
     tags: (raw.tags ?? []).map((tag) => ({
       id: tag.id,
