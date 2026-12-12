@@ -35,6 +35,7 @@ export function createAppleNoteParser(
 
       return validateParsedPurchase({
         rawModelOutput: rawJson,
+        rawText: input.rawText,
         capturedAt: input.capturedAt,
         categories: input.categories,
         engine: "apple",

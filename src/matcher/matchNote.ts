@@ -7,6 +7,11 @@ export const MATCH_WINDOW_DAYS_FORWARD = 10;
 const MIN_MERCHANT_SIMILARITY = 0.55;
 const MIN_MERCHANT_SIMILARITY_NEAR_EXACT_AMOUNT = 0.4;
 const TIE_SCORE_MARGIN = 0.08;
+const AMOUNT_TOLERANCE_RATIO = 0.2;
+const AMOUNT_TOLERANCE_MIN_DOLLARS = 5;
+const WEIGHT_STORE = 0.45;
+const WEIGHT_AMOUNT = 0.45;
+const WEIGHT_DATE = 0.1;
 const PERSON_NOTE_TAG_PATTERN = /^.+'s note$/i;
 
 export interface MatchableNote {
@@ -83,7 +88,9 @@ export function matchNote(
         continue;
       }
       const totalScore =
-        0.5 * storeScore + 0.35 * amountScore + 0.15 * dateScore;
+        WEIGHT_STORE * storeScore +
+        WEIGHT_AMOUNT * amountScore +
+        WEIGHT_DATE * dateScore;
       scored.push({ txn, score: totalScore });
     } else {
       const totalScore = 0.7 * storeScore + 0.3 * dateScore;
@@ -133,7 +140,10 @@ function isAmountNearExact(spokenAmount: number, txnAmount: number): boolean {
 function scoreAmount(spokenAmount: number, txnAmount: number): number | null {
   const actual = Math.abs(txnAmount);
   const diff = Math.abs(actual - spokenAmount);
-  const tolerance = Math.max(spokenAmount * 0.25, 10);
+  const tolerance = Math.max(
+    spokenAmount * AMOUNT_TOLERANCE_RATIO,
+    AMOUNT_TOLERANCE_MIN_DOLLARS
+  );
   if (diff > tolerance) {
     return null;
   }

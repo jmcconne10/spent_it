@@ -123,32 +123,74 @@ describe("matchNote", () => {
     expect(forwardEdge.status).toBe("matched");
   });
 
-  it("enforces ±25% or ±$10 amount tolerance (whichever is larger) and prefers the closer amount", () => {
-    // For $20 spoken: tolerance is max($5, $10) = $10 -> $29.50 passes, $31 fails
+  it("enforces ±20% or ±$5 amount tolerance (whichever is larger) and lets near-exact amounts beat off-amount charges at the same store", () => {
+    // For $20 spoken: tolerance is max($4, $5) = $5 -> $24.50 passes, $26 fails, $14 fails
     const smallAmountPass = matchNote(
       { store: "Walmart", approximateAmount: 20, anchorDate: "2026-12-05" },
-      [makeTxn({ id: "within-10", amount: -29.5 })]
+      [makeTxn({ id: "within-5", amount: -24.5 })]
     );
     expect(smallAmountPass.status).toBe("matched");
 
-    const smallAmountFail = matchNote(
+    const smallAmountHighFail = matchNote(
       { store: "Walmart", approximateAmount: 20, anchorDate: "2026-12-05" },
-      [makeTxn({ id: "over-10", amount: -31.0 })]
+      [makeTxn({ id: "over-5", amount: -26.0 })]
     );
-    expect(smallAmountFail.status).toBe("no_match");
+    expect(smallAmountHighFail.status).toBe("no_match");
 
-    // For $100 spoken: tolerance is max($25, $10) = $25 -> $124 passes, $126 fails
+    const smallAmountLowFail = matchNote(
+      { store: "Walmart", approximateAmount: 20, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "under-5", amount: -14.0 })]
+    );
+    expect(smallAmountLowFail.status).toBe("no_match");
+
+    // For $30 spoken: tolerance is max($6, $5) = $6 -> $35.50 passes, $22 fails, $16 fails
+    const midAmountPass = matchNote(
+      { store: "Walmart", approximateAmount: 30, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "within-6", amount: -35.5 })]
+    );
+    expect(midAmountPass.status).toBe("matched");
+
+    const midAmountFail = matchNote(
+      { store: "Walmart", approximateAmount: 30, anchorDate: "2026-12-05" },
+      [makeTxn({ id: "far-from-30", amount: -22.0 })]
+    );
+    expect(midAmountFail.status).toBe("no_match");
+
+    // For $100 spoken: tolerance is max($20, $5) = $20 -> $119 passes, $121 fails
     const largeAmountPass = matchNote(
       { store: "Walmart", approximateAmount: 100, anchorDate: "2026-12-05" },
-      [makeTxn({ id: "within-25pct", amount: -124.0 })]
+      [makeTxn({ id: "within-20pct", amount: -119.0 })]
     );
     expect(largeAmountPass.status).toBe("matched");
 
     const largeAmountFail = matchNote(
       { store: "Walmart", approximateAmount: 100, anchorDate: "2026-12-05" },
-      [makeTxn({ id: "over-25pct", amount: -126.0 })]
+      [makeTxn({ id: "over-20pct", amount: -121.0 })]
     );
     expect(largeAmountFail.status).toBe("no_match");
+
+    // Same store: near-exact $30.12 (2 days later) cleanly beats $24.50 (same day) without tying
+    const prefersExactAmount = matchNote(
+      { store: "Target", approximateAmount: 30, anchorDate: "2026-12-05" },
+      [
+        makeTxn({
+          id: "txn-off-amount",
+          merchantName: "TARGET T-1234",
+          amount: -24.5,
+          date: "2026-12-05",
+        }),
+        makeTxn({
+          id: "txn-exact-amount",
+          merchantName: "TARGET T-1234",
+          amount: -30.12,
+          date: "2026-12-07",
+        }),
+      ]
+    );
+    expect(prefersExactAmount.status).toBe("matched");
+    if (prefersExactAmount.status === "matched") {
+      expect(prefersExactAmount.transaction.id).toBe("txn-exact-amount");
+    }
   });
 
   it("matches confidently when amount is omitted and only one store charge exists, or flags a tie when multiple exist", () => {
