@@ -42,6 +42,7 @@ import type {
 } from "../storage/types.ts";
 import { unlockWithBiometrics } from "./authSession.ts";
 import { registerBackgroundSync } from "./backgroundSync.ts";
+import { BottomTabBar, type AppTab } from "./components/BottomTabBar.tsx";
 import { appLog, getAppLogs } from "./debugLog.ts";
 import { openMonarchApp, openMonarchTransaction } from "./monarchLinks.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
@@ -51,13 +52,12 @@ import { LockScreen } from "./screens/LockScreen.tsx";
 import { LoginScreen } from "./screens/LoginScreen.tsx";
 import { QuickAddScreen } from "./screens/QuickAddScreen.tsx";
 import { SettingsScreen } from "./screens/SettingsScreen.tsx";
+import { TransactionsScreen } from "./screens/TransactionsScreen.tsx";
 import { colors } from "./theme.ts";
 
-type ActiveScreen =
-  | { name: "home" }
+type OverlayScreen =
   | { name: "detail"; noteId: string }
-  | { name: "quick_add" }
-  | { name: "settings" };
+  | { name: "quick_add" };
 
 export function App() {
   const [runtime, setRuntime] = useState<AppRuntime | null>(null);
@@ -65,7 +65,9 @@ export function App() {
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [monarch, setMonarch] = useState<MonarchClient | null>(null);
-  const [screen, setScreen] = useState<ActiveScreen>({ name: "home" });
+  const [activeTab, setActiveTab] = useState<AppTab>("home");
+  const [overlay, setOverlay] = useState<OverlayScreen | null>(null);
+  const [allNotes, setAllNotes] = useState<PurchaseNote[]>([]);
   const [sections, setSections] = useState<HomeSections>({
     needsAttention: [],
     today: [],
@@ -180,6 +182,7 @@ export function App() {
         : null;
 
     setTodayIsoDate(localDate);
+    setAllNotes(allNotes);
     setSections(nextSections);
     setSyncMetadata(nextMeta);
     setBaseGuide(nextGuide);
@@ -354,7 +357,7 @@ export function App() {
               await runFullSync(runtime, authedClient);
             }}
           />
-        ) : screen.name === "quick_add" ? (
+        ) : overlay?.name === "quick_add" ? (
           <QuickAddScreen
             onSaveRawNote={async (rawText) => {
               const wasFirstOfWeek = !weeksState.currentWeekNoted;
@@ -379,53 +382,9 @@ export function App() {
               await reloadLocalState(runtime);
               void runFullSync(runtime, monarch);
             }}
-            onCancel={() => setScreen({ name: "home" })}
+            onCancel={() => setOverlay(null)}
           />
-        ) : screen.name === "settings" ? (
-          <SettingsScreen
-            userEmail={userEmail}
-            defaultTagName={defaultTagName}
-            tagOverride={tagOverride}
-            activeEngine={activeEngine}
-            baseCategoryGuide={baseGuide}
-            logs={getAppLogs()}
-            motivationSettings={motivationSettings}
-            onSaveMotivationSettings={async (next) => {
-              await runtime.motivationStore.saveSettings(next);
-              setMotivationSettings(next);
-              await refreshClearMonthFromMonarch(runtime, monarch, next);
-              await reloadLocalState(runtime);
-            }}
-            onLoadThirtyDayMetrics={() =>
-              loadThirtyDayMetrics(runtime, monarch)
-            }
-            onSaveTagOverride={async (next) => {
-              await runtime.sessionStore.setTagNameOverride(next);
-              setTagOverride(next);
-            }}
-            onImportBaseGuide={async () => {
-              const picked = await DocumentPicker.getDocumentAsync({
-                type: ["text/markdown", "text/plain", "*/*"],
-                copyToCacheDirectory: true,
-              });
-              if (picked.canceled || !picked.assets[0]) {
-                return;
-              }
-              const file = new File(picked.assets[0].uri);
-              const content = await file.text();
-              await runtime.guideStore.importBaseGuide(content);
-              setBaseGuide(await runtime.guideStore.getBaseGuide());
-            }}
-            onSignOut={async () => {
-              await runtime.sessionStore.clearToken();
-              const freshClient = await runtime.createMonarch();
-              setToken(null);
-              setMonarch(freshClient);
-              setScreen({ name: "home" });
-            }}
-            onBack={() => setScreen({ name: "home" })}
-          />
-        ) : screen.name === "detail" && selectedNote ? (
+        ) : overlay?.name === "detail" && selectedNote ? (
           <EntryDetailScreen
             note={selectedNote}
             categories={categories}
@@ -473,49 +432,119 @@ export function App() {
             }}
             onBack={() => {
               setSelectedNote(null);
-              setScreen({ name: "home" });
+              setOverlay(null);
             }}
           />
         ) : (
-          <HomeScreen
-            sections={sections}
-            categories={categories}
-            syncMetadata={syncMetadata}
-            authExpired={authExpired}
-            refreshing={refreshing}
-            clearMonth={clearMonth}
-            weeksState={weeksState}
-            showWeeklyRun={motivationSettings.showWeeklyRun}
-            motivationBanners={motivationBanners}
-            monthRecap={monthRecap}
-            captureToast={captureToast}
-            todayIsoDate={todayIsoDate}
-            onDismissBanner={(id) => {
-              void runtime.motivationStore
-                .dismissBanner(id)
-                .then(() => reloadLocalState(runtime));
-            }}
-            onDismissRecap={(monthKey) => {
-              void runtime.motivationStore
-                .dismissRecapMonth(monthKey)
-                .then(() => reloadLocalState(runtime));
-            }}
-            onRefresh={() => void runFullSync(runtime, monarch)}
-            onSelectNote={(note) => {
-              setSelectedNote(note);
-              setScreen({ name: "detail", noteId: note.id });
-            }}
-            onQuickAdd={() => setScreen({ name: "quick_add" })}
-            onOpenSettings={() => setScreen({ name: "settings" })}
-            onOpenMonarch={() => void openMonarchApp(Linking)}
-            onReLogin={async () => {
-              await runtime.sessionStore.clearToken();
-              const freshClient = await runtime.createMonarch();
-              setToken(null);
-              setMonarch(freshClient);
-              setAuthExpired(false);
-            }}
-          />
+          <View style={styles.tabContainer}>
+            <View style={styles.tabContent}>
+              {activeTab === "transactions" ? (
+                <TransactionsScreen
+                  notes={allNotes}
+                  categories={categories}
+                  refreshing={refreshing}
+                  captureToast={captureToast}
+                  onRefresh={() => void runFullSync(runtime, monarch)}
+                  onSelectNote={(note) => {
+                    setSelectedNote(note);
+                    setOverlay({ name: "detail", noteId: note.id });
+                  }}
+                  onQuickAdd={() => setOverlay({ name: "quick_add" })}
+                  onOpenMonarch={() => void openMonarchApp(Linking)}
+                />
+              ) : activeTab === "settings" ? (
+                <SettingsScreen
+                  userEmail={userEmail}
+                  defaultTagName={defaultTagName}
+                  tagOverride={tagOverride}
+                  activeEngine={activeEngine}
+                  baseCategoryGuide={baseGuide}
+                  logs={getAppLogs()}
+                  motivationSettings={motivationSettings}
+                  onSaveMotivationSettings={async (next) => {
+                    await runtime.motivationStore.saveSettings(next);
+                    setMotivationSettings(next);
+                    await refreshClearMonthFromMonarch(runtime, monarch, next);
+                    await reloadLocalState(runtime);
+                  }}
+                  onLoadThirtyDayMetrics={() =>
+                    loadThirtyDayMetrics(runtime, monarch)
+                  }
+                  onSaveTagOverride={async (next) => {
+                    await runtime.sessionStore.setTagNameOverride(next);
+                    setTagOverride(next);
+                  }}
+                  onImportBaseGuide={async () => {
+                    const picked = await DocumentPicker.getDocumentAsync({
+                      type: ["text/markdown", "text/plain", "*/*"],
+                      copyToCacheDirectory: true,
+                    });
+                    if (picked.canceled || !picked.assets[0]) {
+                      return;
+                    }
+                    const file = new File(picked.assets[0].uri);
+                    const content = await file.text();
+                    await runtime.guideStore.importBaseGuide(content);
+                    setBaseGuide(await runtime.guideStore.getBaseGuide());
+                  }}
+                  onSignOut={async () => {
+                    await runtime.sessionStore.clearToken();
+                    const freshClient = await runtime.createMonarch();
+                    setToken(null);
+                    setMonarch(freshClient);
+                    setActiveTab("home");
+                    setOverlay(null);
+                  }}
+                />
+              ) : (
+                <HomeScreen
+                  sections={sections}
+                  totalNotesCount={allNotes.length}
+                  categories={categories}
+                  syncMetadata={syncMetadata}
+                  authExpired={authExpired}
+                  refreshing={refreshing}
+                  clearMonth={clearMonth}
+                  weeksState={weeksState}
+                  showWeeklyRun={motivationSettings.showWeeklyRun}
+                  motivationBanners={motivationBanners}
+                  monthRecap={monthRecap}
+                  captureToast={captureToast}
+                  todayIsoDate={todayIsoDate}
+                  onDismissBanner={(id) => {
+                    void runtime.motivationStore
+                      .dismissBanner(id)
+                      .then(() => reloadLocalState(runtime));
+                  }}
+                  onDismissRecap={(monthKey) => {
+                    void runtime.motivationStore
+                      .dismissRecapMonth(monthKey)
+                      .then(() => reloadLocalState(runtime));
+                  }}
+                  onRefresh={() => void runFullSync(runtime, monarch)}
+                  onSelectNote={(note) => {
+                    setSelectedNote(note);
+                    setOverlay({ name: "detail", noteId: note.id });
+                  }}
+                  onQuickAdd={() => setOverlay({ name: "quick_add" })}
+                  onViewAllTransactions={() => setActiveTab("transactions")}
+                  onOpenMonarch={() => void openMonarchApp(Linking)}
+                  onReLogin={async () => {
+                    await runtime.sessionStore.clearToken();
+                    const freshClient = await runtime.createMonarch();
+                    setToken(null);
+                    setMonarch(freshClient);
+                    setAuthExpired(false);
+                  }}
+                />
+              )}
+            </View>
+            <BottomTabBar
+              activeTab={activeTab}
+              needsAttentionCount={sections.needsAttention.length}
+              onSelectTab={setActiveTab}
+            />
+          </View>
         )}
       </SafeAreaView>
     </SafeAreaProvider>
@@ -526,6 +555,12 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.surface,
+  },
+  tabContainer: {
+    flex: 1,
+  },
+  tabContent: {
+    flex: 1,
   },
   loading: {
     flex: 1,

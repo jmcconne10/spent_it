@@ -31,7 +31,7 @@ export interface SettingsScreenProps {
   onSaveTagOverride: (next: string | null) => Promise<void>;
   onImportBaseGuide: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onBack: () => void;
+  onBack?: () => void;
 }
 
 export function SettingsScreen({
@@ -139,11 +139,17 @@ export function SettingsScreen({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Pressable onPress={onBack}>
-          <Text style={styles.backText}>← Back</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>Settings</Text>
-        <View style={{ width: 48 }} />
+        {onBack ? (
+          <>
+            <Pressable onPress={onBack}>
+              <Text style={styles.backText}>← Back</Text>
+            </Pressable>
+            <Text style={styles.headerTitle}>Settings</Text>
+            <View style={{ width: 48 }} />
+          </>
+        ) : (
+          <Text style={styles.rootHeaderTitle}>Settings</Text>
+        )}
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -507,6 +513,11 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   headerTitle: { fontSize: 17, fontWeight: "700", color: colors.textPrimary },
+  rootHeaderTitle: {
+    fontSize: 22,
+    fontWeight: "700",
+    color: colors.textPrimary,
+  },
   backText: { fontSize: 16, color: colors.accent },
   content: { padding: spacing.lg, gap: spacing.md },
   card: {
