@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -20,7 +20,7 @@ import type {
   SyncMetadata,
 } from "../../storage/types.ts";
 import { ClearMonthCard } from "../components/ClearMonthCard.tsx";
-import { NoteCard } from "../components/NoteCard.tsx";
+import { SwipeableNoteCard } from "../components/SwipeableNoteCard.tsx";
 import { colors, radii, spacing } from "../theme.ts";
 import { getStatusBucket } from "../transactionFilters.ts";
 import { APP_VERSION_LABEL } from "../version.ts";
@@ -40,10 +40,12 @@ export interface HomeScreenProps {
   monthRecap: MonthRecap | null;
   captureToast: string | null;
   todayIsoDate: string;
+  deletingNoteId: string | null;
   onDismissBanner: (id: string) => void;
   onDismissRecap: (monthKey: string) => void;
   onRefresh: () => void;
   onSelectNote: (note: PurchaseNote) => void;
+  onDeleteNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
   onViewAllTransactions: () => void;
   onOpenMonarch: () => void;
@@ -65,15 +67,18 @@ export function HomeScreen({
   monthRecap,
   captureToast,
   todayIsoDate,
+  deletingNoteId,
   onDismissBanner,
   onDismissRecap,
   onRefresh,
   onSelectNote,
+  onDeleteNote,
   onQuickAdd,
   onViewAllTransactions,
   onOpenMonarch,
   onReLogin,
 }: HomeScreenProps) {
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const categoryNameById = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
@@ -128,6 +133,7 @@ export function HomeScreen({
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
+        onScrollBeginDrag={() => setOpenSwipeId(null)}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
@@ -137,7 +143,18 @@ export function HomeScreen({
             title="Needs Attention"
             notes={sections.needsAttention}
             categoryNameById={categoryNameById}
-            onSelectNote={onSelectNote}
+            openSwipeId={openSwipeId}
+            deletingNoteId={deletingNoteId}
+            onOpenSwipe={setOpenSwipeId}
+            onCloseSwipe={() => setOpenSwipeId(null)}
+            onSelectNote={(note) => {
+              setOpenSwipeId(null);
+              onSelectNote(note);
+            }}
+            onDeleteNote={(note) => {
+              setOpenSwipeId(null);
+              onDeleteNote(note);
+            }}
           />
         ) : null}
 
@@ -168,7 +185,18 @@ export function HomeScreen({
             title="Waiting for Match"
             notes={waitingNotes}
             categoryNameById={categoryNameById}
-            onSelectNote={onSelectNote}
+            openSwipeId={openSwipeId}
+            deletingNoteId={deletingNoteId}
+            onOpenSwipe={setOpenSwipeId}
+            onCloseSwipe={() => setOpenSwipeId(null)}
+            onSelectNote={(note) => {
+              setOpenSwipeId(null);
+              onSelectNote(note);
+            }}
+            onDeleteNote={(note) => {
+              setOpenSwipeId(null);
+              onDeleteNote(note);
+            }}
           />
         ) : null}
 
@@ -177,7 +205,18 @@ export function HomeScreen({
             title="Today"
             notes={todayMatched}
             categoryNameById={categoryNameById}
-            onSelectNote={onSelectNote}
+            openSwipeId={openSwipeId}
+            deletingNoteId={deletingNoteId}
+            onOpenSwipe={setOpenSwipeId}
+            onCloseSwipe={() => setOpenSwipeId(null)}
+            onSelectNote={(note) => {
+              setOpenSwipeId(null);
+              onSelectNote(note);
+            }}
+            onDeleteNote={(note) => {
+              setOpenSwipeId(null);
+              onDeleteNote(note);
+            }}
           />
         ) : null}
 
@@ -200,22 +239,37 @@ function SectionBlock({
   title,
   notes,
   categoryNameById,
+  openSwipeId,
+  deletingNoteId,
+  onOpenSwipe,
+  onCloseSwipe,
   onSelectNote,
+  onDeleteNote,
 }: {
   title: string;
   notes: PurchaseNote[];
   categoryNameById: ReadonlyMap<string, string>;
+  openSwipeId: string | null;
+  deletingNoteId: string | null;
+  onOpenSwipe: (noteId: string) => void;
+  onCloseSwipe: () => void;
   onSelectNote: (note: PurchaseNote) => void;
+  onDeleteNote: (note: PurchaseNote) => void;
 }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
       {notes.map((note) => (
-        <NoteCard
+        <SwipeableNoteCard
           key={note.id}
           note={note}
           categoryNameById={categoryNameById}
+          isOpen={openSwipeId === note.id}
+          isDeleting={deletingNoteId === note.id}
+          onOpen={onOpenSwipe}
+          onClose={onCloseSwipe}
           onPress={onSelectNote}
+          onDeletePress={onDeleteNote}
         />
       ))}
     </View>

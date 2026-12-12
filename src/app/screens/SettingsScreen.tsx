@@ -31,8 +31,10 @@ export interface SettingsScreenProps {
   baseCategoryGuide: string;
   logs: LogEntry[];
   motivationSettings: MotivationSettings;
+  confirmBeforeDelete: boolean;
   accounts: MonarchAccount[];
   excludedAccountIds: string[];
+  onSaveConfirmBeforeDelete: (next: boolean) => Promise<void>;
   onToggleExcludedAccount: (
     accountId: string,
     enabled: boolean
@@ -52,8 +54,10 @@ export function SettingsScreen({
   baseCategoryGuide,
   logs,
   motivationSettings,
+  confirmBeforeDelete,
   accounts,
   excludedAccountIds,
+  onSaveConfirmBeforeDelete,
   onToggleExcludedAccount,
   onSaveMotivationSettings,
   onLoadThirtyDayMetrics,
@@ -241,6 +245,38 @@ export function SettingsScreen({
               ) : null}
             </>
           )}
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>App Preferences</Text>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleLabelBlock}>
+              <Text style={styles.toggleTitle}>Confirm before deleting</Text>
+              <Text style={styles.helperText}>
+                Ask before deleting an entry or reverting a matched Monarch
+                transaction.
+              </Text>
+            </View>
+            <Switch
+              value={confirmBeforeDelete}
+              onValueChange={async (val) => {
+                try {
+                  await onSaveConfirmBeforeDelete(val);
+                  setStatusMessage(
+                    val
+                      ? "Delete confirmations turned on."
+                      : "Delete confirmations turned off."
+                  );
+                } catch (err) {
+                  setStatusMessage(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not save delete confirmation preference."
+                  );
+                }
+              }}
+            />
+          </View>
         </View>
 
         <View style={styles.card}>

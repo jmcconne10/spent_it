@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import type { MonarchCategory } from "../../monarch/types.ts";
 import type { PurchaseNote } from "../../storage/types.ts";
-import { NoteCard } from "../components/NoteCard.tsx";
+import { SwipeableNoteCard } from "../components/SwipeableNoteCard.tsx";
 import { colors, radii, spacing } from "../theme.ts";
 import {
   computeStatusCounts,
@@ -28,8 +28,10 @@ export interface TransactionsScreenProps {
   onChangeFilter: (next: TransactionFilterState) => void;
   refreshing: boolean;
   captureToast: string | null;
+  deletingNoteId: string | null;
   onRefresh: () => void;
   onSelectNote: (note: PurchaseNote) => void;
+  onDeleteNote: (note: PurchaseNote) => void;
   onQuickAdd: () => void;
 }
 
@@ -49,10 +51,13 @@ export function TransactionsScreen({
   onChangeFilter,
   refreshing,
   captureToast,
+  deletingNoteId,
   onRefresh,
   onSelectNote,
+  onDeleteNote,
   onQuickAdd,
 }: TransactionsScreenProps) {
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const categoryNameById = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
@@ -207,14 +212,26 @@ export function TransactionsScreen({
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
+        onScrollBeginDrag={() => setOpenSwipeId(null)}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
         renderItem={({ item }) => (
-          <NoteCard
+          <SwipeableNoteCard
             note={item}
             categoryNameById={categoryNameById}
-            onPress={onSelectNote}
+            isOpen={openSwipeId === item.id}
+            isDeleting={deletingNoteId === item.id}
+            onOpen={setOpenSwipeId}
+            onClose={() => setOpenSwipeId(null)}
+            onPress={(pressedNote) => {
+              setOpenSwipeId(null);
+              onSelectNote(pressedNote);
+            }}
+            onDeletePress={(targetNote) => {
+              setOpenSwipeId(null);
+              onDeleteNote(targetNote);
+            }}
           />
         )}
         ListEmptyComponent={
