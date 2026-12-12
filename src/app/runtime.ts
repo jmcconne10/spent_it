@@ -145,6 +145,7 @@ async function initAppRuntime(): Promise<AppRuntime> {
         parser,
         getBaseCategoryGuide: () => guideStore.getBaseGuide(),
         tagNameOverride: () => sessionStore.getTagNameOverride(),
+        getExcludedAccountIds: () => sessionStore.getExcludedAccountIds(),
         onLog: appLog,
       });
     },

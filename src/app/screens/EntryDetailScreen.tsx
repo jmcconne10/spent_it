@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,7 @@ import { colors, radii, spacing } from "../theme.ts";
 export interface EntryDetailScreenProps {
   note: PurchaseNote;
   categories: MonarchCategory[];
+  excludedAccountIds?: ReadonlyArray<string>;
   monarch: MonarchClient;
   onSaveEdits: (updates: EditNoteUpdates) => Promise<void>;
   onConfirmTie: () => Promise<void>;
@@ -38,9 +39,12 @@ export interface EntryDetailScreenProps {
   onBack: () => void;
 }
 
+const EMPTY_ACCOUNT_IDS: ReadonlyArray<string> = [];
+
 export function EntryDetailScreen({
   note,
   categories,
+  excludedAccountIds = EMPTY_ACCOUNT_IDS,
   monarch,
   onSaveEdits,
   onConfirmTie,
@@ -68,6 +72,7 @@ export function EntryDetailScreen({
   const [showAllWindowTxns, setShowAllWindowTxns] = useState(
     note.status === "never_matched"
   );
+  const [showExcludedAccounts, setShowExcludedAccounts] = useState(false);
   const [candidateTxns, setCandidateTxns] = useState<MonarchTransaction[]>([]);
   const [loadingTxns, setLoadingTxns] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,8 +249,48 @@ export function EntryDetailScreen({
     );
   }
 
+  const excludedAccountSet = useMemo(
+    () => new Set(excludedAccountIds),
+    [excludedAccountIds]
+  );
+  const tieIdSet = useMemo(
+    () => new Set(note.tieCandidateIds),
+    [note.tieCandidateIds]
+  );
+
+  const { visibleCandidateTxns, excludedTxnCount } = useMemo(() => {
+    const visible: MonarchTransaction[] = [];
+    let excludedCount = 0;
+
+    for (const txn of candidateTxns) {
+      const isProtected =
+        txn.id === note.claim?.monarchTransactionId || tieIdSet.has(txn.id);
+      const isFromExcluded =
+        !isProtected &&
+        typeof txn.accountId === "string" &&
+        excludedAccountSet.has(txn.accountId);
+
+      if (isFromExcluded) {
+        excludedCount++;
+        if (showExcludedAccounts) {
+          visible.push(txn);
+        }
+      } else {
+        visible.push(txn);
+      }
+    }
+
+    return { visibleCandidateTxns: visible, excludedTxnCount: excludedCount };
+  }, [
+    candidateTxns,
+    excludedAccountSet,
+    note.claim?.monarchTransactionId,
+    showExcludedAccounts,
+    tieIdSet,
+  ]);
+
   const { possibleMatches, otherTransactions } = partitionCandidateTransactions({
-    transactions: candidateTxns,
+    transactions: visibleCandidateTxns,
     tieCandidateIds: note.tieCandidateIds,
     linkedTransactionId: note.claim?.monarchTransactionId,
     store: note.store,
@@ -541,11 +586,31 @@ export function EntryDetailScreen({
         {showTxnPicker &&
         (note.status !== "matched_tie" || showAllWindowTxns) ? (
           <View style={styles.txnList}>
+            {!loadingTxns && excludedTxnCount > 0 ? (
+              <Pressable
+                style={styles.excludedToggle}
+                onPress={() => {
+                  const next = !showExcludedAccounts;
+                  setShowExcludedAccounts(next);
+                  if (next) {
+                    setShowAllWindowTxns(true);
+                  }
+                }}
+              >
+                <Text style={styles.excludedToggleText}>
+                  {showExcludedAccounts
+                    ? `Hide excluded accounts (${excludedTxnCount})`
+                    : `Show excluded accounts (${excludedTxnCount})`}
+                </Text>
+              </Pressable>
+            ) : null}
             {loadingTxns ? (
               <ActivityIndicator />
-            ) : candidateTxns.length === 0 ? (
+            ) : visibleCandidateTxns.length === 0 ? (
               <Text style={styles.emptyTxns}>
-                No transactions found in the 7-day back / 10-day forward window.
+                {excludedTxnCount > 0
+                  ? "All transactions in this window are from excluded accounts. Tap above to show them."
+                  : "No transactions found in the 7-day back / 10-day forward window."}
               </Text>
             ) : note.status === "matched_tie" ? (
               otherTransactions.length === 0 ? (
@@ -857,6 +922,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceMuted,
   },
   browseAllText: { color: colors.accent, fontWeight: "600", fontSize: 14 },
+  excludedToggle: {
+    alignSelf: "flex-start",
+    paddingVertical: 4,
+  },
+  excludedToggleText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.accent,
+  },
   monarchCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.md,

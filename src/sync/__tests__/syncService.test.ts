@@ -53,6 +53,9 @@ function createFakeMonarch(
         }
         return { id: "u-1", firstName: "Robin", email: "robin@example.com" };
       },
+      async getAccounts() {
+        return [];
+      },
       async getCategories() {
         return CATEGORIES;
       },
@@ -118,7 +121,8 @@ function createFakeParser(
 async function setupHarness(
   initialTransactions: MonarchTransaction[],
   parserHandler: (rawText: string) => Promise<ParseResult>,
-  initialTags: MonarchTag[] = []
+  initialTags: MonarchTag[] = [],
+  getExcludedAccountIds?: () => Promise<string[]>
 ) {
   const repo = createNoteRepository(createNodeSqliteExecutor(":memory:"));
   await repo.init();
@@ -129,6 +133,7 @@ async function setupHarness(
     monarch: monarch.client,
     parser,
     getBaseCategoryGuide: async () => "## Sporting Goods\nKids sports gear",
+    getExcludedAccountIds,
   });
   return { repo, monarch, sync };
 }
@@ -721,5 +726,78 @@ describe("SyncService", () => {
     };
     await sync.refreshMatchedNote("note-legacy", "2026-12-06T11:10:00Z");
     expect(await repo.getById("note-legacy")).toBeNull();
+  });
+
+  it("ignores transactions from excluded Monarch accounts during runSync", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-robin-amz",
+          date: "2026-12-06",
+          amount: -45.0,
+          pending: false,
+          accountId: "acc-robin-amazon",
+          accountName: "Robin Amazon",
+          merchantName: "AMAZON.COM*1111",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Amazon",
+          approximateAmount: 45,
+          purchasedAt: "2026-12-06",
+          parts: [
+            {
+              categoryId: "cat-groceries",
+              amount: 45,
+              description: "USB cable",
+            },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "USB cable",
+        },
+      }),
+      [],
+      async () => ["acc-robin-amazon"]
+    );
+
+    await repo.createRawNote({
+      id: "note-amz",
+      rawText: "Amazon $45 usb cable",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+
+    const res1 = await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(res1.matchedCount).toBe(0);
+    expect((await repo.getById("note-amz"))?.status).toBe(
+      "parsed_pending_match"
+    );
+
+    // Once Joe's own Amazon charge arrives, it links cleanly to Joe's card
+    monarch.transactions.set("txn-joe-amz", {
+      id: "txn-joe-amz",
+      date: "2026-12-06",
+      amount: -45.12,
+      pending: false,
+      accountId: "acc-joe-amazon",
+      accountName: "Joe Amazon",
+      merchantName: "AMAZON.COM*2222",
+      categoryId: "cat-groceries",
+      notes: "",
+      tags: [],
+      needsReview: false,
+    });
+
+    const res2 = await sync.runSync({ now: "2026-12-06T13:00:00Z" });
+    expect(res2.matchedCount).toBe(1);
+    const linked = (await repo.getById("note-amz"))!;
+    expect(linked.status).toBe("matched");
+    expect(linked.claim?.monarchTransactionId).toBe("txn-joe-amz");
   });
 });

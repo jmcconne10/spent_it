@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  formatAccountDisplayName,
+  partitionVisibleAccounts,
+} from "../accounts.ts";
 import { createMonarchClient } from "../client.ts";
 import { MonarchApiError } from "../types.ts";
 
@@ -209,6 +213,7 @@ describe("MonarchClient read operations", () => {
         amount: -52.47,
         pending: false,
         isRecurring: true,
+        accountId: "acc-1",
         accountName: "Chase Sapphire",
         merchantName: "WM SUPERCENTER #1234",
         categoryId: "cat-2",
@@ -225,6 +230,7 @@ describe("MonarchClient read operations", () => {
         amount: -18.0,
         pending: true,
         isRecurring: false,
+        accountId: null,
         accountName: null,
         merchantName: "",
         categoryId: null,
@@ -288,5 +294,78 @@ describe("MonarchClient read operations", () => {
       "txn-4",
       "txn-5",
     ]);
+  });
+
+  it("fetches Monarch accounts and partitions active spending accounts vs other accounts", async () => {
+    const fakeFetch: typeof fetch = async () =>
+      jsonResponse({
+        data: {
+          accounts: [
+            {
+              id: "acc-visa",
+              displayName: "Chase Sapphire",
+              mask: "9955",
+              isHidden: false,
+              deactivatedAt: null,
+              type: { name: "credit", display: "Credit Cards" },
+              subtype: { name: "credit_card", display: "Credit Card" },
+            },
+            {
+              id: "acc-checking",
+              displayName: "Joint Checking (...1122)",
+              mask: "1122",
+              isHidden: false,
+              deactivatedAt: null,
+              type: { name: "depository", display: "Cash & Checking" },
+              subtype: { name: "checking", display: "Checking" },
+            },
+            {
+              id: "acc-401k",
+              displayName: "Fidelity 401k",
+              mask: "4400",
+              isHidden: false,
+              deactivatedAt: null,
+              type: { name: "investment", display: "Investments" },
+              subtype: { name: "401k", display: "401k" },
+            },
+            {
+              id: "acc-hidden",
+              displayName: "Hidden Card",
+              mask: "0000",
+              isHidden: true,
+              deactivatedAt: null,
+              type: { name: "credit", display: "Credit Cards" },
+              subtype: null,
+            },
+            {
+              id: "acc-closed",
+              displayName: "Closed Card",
+              mask: "8888",
+              isHidden: false,
+              deactivatedAt: "2025-01-01T00:00:00Z",
+              type: { name: "credit", display: "Credit Cards" },
+              subtype: null,
+            },
+          ],
+        },
+      });
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const accounts = await client.getAccounts();
+    const { spending, other } = partitionVisibleAccounts(accounts);
+
+    expect(spending.map((a) => a.id)).toEqual(["acc-visa", "acc-checking"]);
+    expect(other.map((a) => a.id)).toEqual(["acc-401k"]);
+    expect(formatAccountDisplayName(spending[0]!)).toBe(
+      "Chase Sapphire (...9955)"
+    );
+    expect(formatAccountDisplayName(spending[1]!)).toBe(
+      "Joint Checking (...1122)"
+    );
   });
 });

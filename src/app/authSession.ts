@@ -11,6 +11,8 @@ export interface SessionStore {
   getOrCreateDeviceUuid(): Promise<string>;
   getTagNameOverride(): Promise<string | null>;
   setTagNameOverride(tagName: string | null): Promise<void>;
+  getExcludedAccountIds(): Promise<string[]>;
+  setExcludedAccountIds(accountIds: ReadonlyArray<string>): Promise<void>;
 }
 
 export interface SessionStoreOptions {
@@ -20,6 +22,18 @@ export interface SessionStoreOptions {
 const KEY_MONARCH_TOKEN = "spent_it.monarch_token";
 const KEY_DEVICE_UUID = "spent_it.device_uuid";
 const KEY_TAG_OVERRIDE = "spent_it.tag_override";
+const KEY_EXCLUDED_ACCOUNT_IDS = "spent_it.excluded_account_ids";
+
+function normalizeAccountIds(raw: ReadonlyArray<unknown>): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+}
 
 export function createSessionStore(
   secureStore: SecureStoreAdapter,
@@ -61,6 +75,33 @@ export function createSessionStore(
         return;
       }
       await secureStore.setItem(KEY_TAG_OVERRIDE, trimmed);
+    },
+
+    async getExcludedAccountIds(): Promise<string[]> {
+      const raw = await secureStore.getItem(KEY_EXCLUDED_ACCOUNT_IDS);
+      if (!raw) {
+        return [];
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? normalizeAccountIds(parsed) : [];
+      } catch {
+        return [];
+      }
+    },
+
+    async setExcludedAccountIds(
+      accountIds: ReadonlyArray<string>
+    ): Promise<void> {
+      const cleaned = normalizeAccountIds(accountIds);
+      if (cleaned.length === 0) {
+        await secureStore.deleteItem(KEY_EXCLUDED_ACCOUNT_IDS);
+        return;
+      }
+      await secureStore.setItem(
+        KEY_EXCLUDED_ACCOUNT_IDS,
+        JSON.stringify(cleaned)
+      );
     },
   };
 }

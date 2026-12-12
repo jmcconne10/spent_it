@@ -10,7 +10,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import type { MonarchCategory, MonarchClient } from "../monarch/types.ts";
+import type {
+  MonarchAccount,
+  MonarchCategory,
+  MonarchClient,
+} from "../monarch/types.ts";
 import {
   DEFAULT_MOTIVATION_SETTINGS,
   getMonthDateBounds,
@@ -84,6 +88,8 @@ export function App() {
     recent: [],
   });
   const [selectedNote, setSelectedNote] = useState<PurchaseNote | null>(null);
+  const [accounts, setAccounts] = useState<MonarchAccount[]>([]);
+  const [excludedAccountIds, setExcludedAccountIds] = useState<string[]>([]);
   const [categories, setCategories] = useState<MonarchCategory[]>([]);
   const [syncMetadata, setSyncMetadata] = useState<SyncMetadata>({
     lastSyncSucceededAt: null,
@@ -112,6 +118,11 @@ export function App() {
   );
   const appStateRef = useRef(AppState.currentState);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const excludedAccountIdsRef = useRef<string[]>([]);
+  const accountWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const accountSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
 
   const showCaptureToast = useCallback((message: string) => {
     setCaptureToast(message);
@@ -128,6 +139,9 @@ export function App() {
     return () => {
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
+      }
+      if (accountSyncTimerRef.current) {
+        clearTimeout(accountSyncTimerRef.current);
       }
     };
   }, []);
@@ -154,6 +168,7 @@ export function App() {
       nextMeta,
       nextGuide,
       nextOverride,
+      nextExcludedAccounts,
       engine,
       allNotes,
       nextSettings,
@@ -166,6 +181,7 @@ export function App() {
       rt.repo.getSyncMetadata(),
       rt.guideStore.getBaseGuide(),
       rt.sessionStore.getTagNameOverride(),
+      rt.sessionStore.getExcludedAccountIds(),
       rt.parser.getActiveEngine(),
       rt.repo.listAll(),
       rt.motivationStore.getSettings(),
@@ -197,6 +213,8 @@ export function App() {
     setSyncMetadata(nextMeta);
     setBaseGuide(nextGuide);
     setTagOverride(nextOverride);
+    excludedAccountIdsRef.current = nextExcludedAccounts;
+    setExcludedAccountIds(nextExcludedAccounts);
     setActiveEngine(engine);
     setMotivationSettings(nextSettings);
     setClearMonth(cachedClearMonth);
@@ -242,13 +260,23 @@ export function App() {
 
         if (result.ok) {
           try {
-            const [me, cats] = await Promise.all([
+            const [me, cats, accts] = await Promise.all([
               client.getMe(),
               client.getCategories(),
+              client.getAccounts().catch((err) => {
+                appLog(
+                  `Accounts fetch skipped: ${err instanceof Error ? err.message : String(err)}`,
+                  "warn"
+                );
+                return null;
+              }),
             ]);
             setUserEmail(me.email);
             setDefaultTagName(`${me.firstName}'s note`);
             setCategories(cats);
+            if (accts) {
+              setAccounts(accts);
+            }
           } catch {
             // Keep existing cached metadata on transient follow-up fetch errors.
           }
@@ -398,6 +426,7 @@ export function App() {
           <EntryDetailScreen
             note={selectedNote}
             categories={categories}
+            excludedAccountIds={excludedAccountIds}
             monarch={monarch}
             onSaveEdits={async (updates) => {
               const sync = runtime.createSync(monarch);
@@ -472,6 +501,32 @@ export function App() {
                   baseCategoryGuide={baseGuide}
                   logs={getAppLogs()}
                   motivationSettings={motivationSettings}
+                  accounts={accounts}
+                  excludedAccountIds={excludedAccountIds}
+                  onToggleExcludedAccount={async (accountId, enabled) => {
+                    const prev = excludedAccountIdsRef.current;
+                    const next = enabled
+                      ? prev.filter((id) => id !== accountId)
+                      : prev.includes(accountId)
+                        ? prev
+                        : [...prev, accountId];
+                    excludedAccountIdsRef.current = next;
+                    setExcludedAccountIds(next);
+
+                    const writeOp = accountWriteQueueRef.current.then(() =>
+                      runtime.sessionStore.setExcludedAccountIds(next)
+                    );
+                    accountWriteQueueRef.current = writeOp.catch(() => {});
+                    await writeOp;
+
+                    if (accountSyncTimerRef.current) {
+                      clearTimeout(accountSyncTimerRef.current);
+                    }
+                    accountSyncTimerRef.current = setTimeout(() => {
+                      accountSyncTimerRef.current = null;
+                      void runFullSync(runtime, monarch);
+                    }, 350);
+                  }}
                   onSaveMotivationSettings={async (next) => {
                     await runtime.motivationStore.saveSettings(next);
                     setMotivationSettings(next);
@@ -503,6 +558,7 @@ export function App() {
                     const freshClient = await runtime.createMonarch();
                     setToken(null);
                     setMonarch(freshClient);
+                    setAccounts([]);
                     setActiveTab("home");
                     setOverlay(null);
                     setTransactionFilter({
@@ -553,6 +609,7 @@ export function App() {
                     const freshClient = await runtime.createMonarch();
                     setToken(null);
                     setMonarch(freshClient);
+                    setAccounts([]);
                     setAuthExpired(false);
                   }}
                 />

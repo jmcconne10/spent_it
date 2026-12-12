@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,11 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  formatAccountDisplayName,
+  partitionVisibleAccounts,
+} from "../../monarch/accounts.ts";
+import type { MonarchAccount } from "../../monarch/types.ts";
 import type {
   MotivationSettings,
   ThirtyDayMetrics,
@@ -26,6 +31,12 @@ export interface SettingsScreenProps {
   baseCategoryGuide: string;
   logs: LogEntry[];
   motivationSettings: MotivationSettings;
+  accounts: MonarchAccount[];
+  excludedAccountIds: string[];
+  onToggleExcludedAccount: (
+    accountId: string,
+    enabled: boolean
+  ) => Promise<void>;
   onSaveMotivationSettings: (next: MotivationSettings) => Promise<void>;
   onLoadThirtyDayMetrics: () => Promise<ThirtyDayMetrics>;
   onSaveTagOverride: (next: string | null) => Promise<void>;
@@ -41,6 +52,9 @@ export function SettingsScreen({
   baseCategoryGuide,
   logs,
   motivationSettings,
+  accounts,
+  excludedAccountIds,
+  onToggleExcludedAccount,
   onSaveMotivationSettings,
   onLoadThirtyDayMetrics,
   onSaveTagOverride,
@@ -60,6 +74,34 @@ export function SettingsScreen({
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [metrics, setMetrics] = useState<ThirtyDayMetrics | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [showOtherAccounts, setShowOtherAccounts] = useState(false);
+
+  const { spending: spendingAccounts, other: otherAccounts } = useMemo(
+    () => partitionVisibleAccounts(accounts),
+    [accounts]
+  );
+  const excludedAccountSet = useMemo(
+    () => new Set(excludedAccountIds),
+    [excludedAccountIds]
+  );
+
+  const handleToggleAccount = async (
+    account: MonarchAccount,
+    enabled: boolean
+  ) => {
+    try {
+      await onToggleExcludedAccount(account.id, enabled);
+      setStatusMessage(
+        enabled
+          ? `Enabled matching for ${account.displayName}.`
+          : `Excluded ${account.displayName} from matching on this phone.`
+      );
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : "Could not update account setting."
+      );
+    }
+  };
 
   const loadMetrics = async () => {
     setMetricsLoading(true);
@@ -150,6 +192,55 @@ export function SettingsScreen({
               ? "Apple Intelligence (On-Device Foundation Models)"
               : "Gemini (Firebase AI Logic + App Check)"}
           </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Matching Accounts (This Phone)</Text>
+          <Text style={styles.helperText}>
+            Only checked accounts can auto-match notes from this phone. Turn off
+            solo cards belonging to the other spouse — shared cards stay checked
+            on both phones. Does not affect the shared Clear Month ring.
+          </Text>
+          {spendingAccounts.length === 0 && otherAccounts.length === 0 ? (
+            <Text style={styles.helperText}>
+              Pull to refresh on Home to load your Monarch accounts.
+            </Text>
+          ) : (
+            <>
+              {spendingAccounts.map((acc) => (
+                <AccountToggleRow
+                  key={acc.id}
+                  account={acc}
+                  enabled={!excludedAccountSet.has(acc.id)}
+                  onToggle={(val) => void handleToggleAccount(acc, val)}
+                />
+              ))}
+              {otherAccounts.length > 0 ? (
+                <>
+                  <Pressable
+                    style={styles.otherAccountsToggle}
+                    onPress={() => setShowOtherAccounts((prev) => !prev)}
+                  >
+                    <Text style={styles.collapsibleChevron}>
+                      {showOtherAccounts
+                        ? `Hide other accounts (${otherAccounts.length})`
+                        : `Show other accounts (${otherAccounts.length})`}
+                    </Text>
+                  </Pressable>
+                  {showOtherAccounts
+                    ? otherAccounts.map((acc) => (
+                        <AccountToggleRow
+                          key={acc.id}
+                          account={acc}
+                          enabled={!excludedAccountSet.has(acc.id)}
+                          onToggle={(val) => void handleToggleAccount(acc, val)}
+                        />
+                      ))
+                    : null}
+                </>
+              ) : null}
+            </>
+          )}
         </View>
 
         <View style={styles.card}>
@@ -425,6 +516,29 @@ export function SettingsScreen({
   );
 }
 
+function AccountToggleRow({
+  account,
+  enabled,
+  onToggle,
+}: {
+  account: MonarchAccount;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
+}) {
+  const subtitle = account.subtypeDisplay ?? account.typeDisplay;
+  return (
+    <View style={styles.toggleRow}>
+      <View style={styles.toggleLabelBlock}>
+        <Text style={styles.toggleTitle}>
+          {formatAccountDisplayName(account)}
+        </Text>
+        {subtitle ? <Text style={styles.helperText}>{subtitle}</Text> : null}
+      </View>
+      <Switch value={enabled} onValueChange={onToggle} />
+    </View>
+  );
+}
+
 function MetricRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.metricRow}>
@@ -604,6 +718,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     color: colors.accent,
+  },
+  otherAccountsToggle: {
+    alignSelf: "flex-start",
+    paddingTop: spacing.sm,
   },
   metricsBody: {
     marginTop: spacing.sm,

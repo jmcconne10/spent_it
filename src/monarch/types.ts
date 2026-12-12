@@ -33,12 +33,25 @@ export interface MonarchTag {
   color: string | null;
 }
 
+export interface MonarchAccount {
+  id: string;
+  displayName: string;
+  mask: string | null;
+  typeName: string | null;
+  typeDisplay: string | null;
+  subtypeName: string | null;
+  subtypeDisplay: string | null;
+  isHidden: boolean;
+  isClosed: boolean;
+}
+
 export interface MonarchTransaction {
   id: string;
   date: string;
   amount: number;
   pending: boolean;
   isRecurring?: boolean;
+  accountId?: string | null;
   accountName?: string | null;
   merchantName: string;
   categoryId: string | null;
@@ -93,6 +106,7 @@ export class MonarchApiError extends Error {
 export interface MonarchClient {
   login(params: LoginParams): Promise<LoginResult>;
   getMe(): Promise<MonarchUserProfile>;
+  getAccounts(): Promise<MonarchAccount[]>;
   getCategories(): Promise<MonarchCategory[]>;
   getTags(): Promise<MonarchTag[]>;
   createTag(name: string, color?: string): Promise<MonarchTag>;
