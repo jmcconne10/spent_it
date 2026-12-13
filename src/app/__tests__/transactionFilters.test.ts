@@ -169,4 +169,40 @@ describe("transactionFilters", () => {
     );
     expect(searchRawText.map((n) => n.id)).toEqual(["parsing-1"]);
   });
+
+  it("formats split category labels and matches split notes under any of their constituent categories", () => {
+    const splitNote = makeNote({
+      id: "split-1",
+      status: "parsed_pending_match",
+      store: "Walmart",
+      approximateAmount: 100,
+      primaryCategoryId: "cat-groceries",
+      conciseNote: "Clothing and groceries",
+      parts: [
+        { categoryId: "cat-kids", amount: 40, description: "Kids jeans" },
+        { categoryId: "cat-groceries", amount: null, description: "Groceries" },
+      ],
+    });
+
+    expect(resolveNoteCategoryLabel(splitNote, categoryNameById)).toBe(
+      "Split · Kids Clothing + Groceries"
+    );
+
+    const available = extractAvailableCategories([splitNote], categoryNameById);
+    expect(available).toEqual(["Groceries", "Kids Clothing"]);
+
+    const byClothing = filterTransactions(
+      [splitNote],
+      { status: "all", category: "Kids Clothing", query: "" },
+      categoryNameById
+    );
+    expect(byClothing.map((n) => n.id)).toEqual(["split-1"]);
+
+    const byGroceries = filterTransactions(
+      [splitNote],
+      { status: "all", category: "Groceries", query: "" },
+      categoryNameById
+    );
+    expect(byGroceries.map((n) => n.id)).toEqual(["split-1"]);
+  });
 });

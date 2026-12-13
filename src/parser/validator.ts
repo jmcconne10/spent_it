@@ -1,3 +1,4 @@
+import { selectPrimaryPart } from "../matcher/splitMath.ts";
 import type { MonarchCategory } from "../monarch/types.ts";
 import { detectExplicitCategory } from "./explicitCategory.ts";
 import type {
@@ -111,17 +112,30 @@ export function validateParsedPurchase(
       };
     }
 
+    const partPercentage = parseOptionalPercentage(partObj.percentage);
+    if (partPercentage === "invalid") {
+      return {
+        status: "needs_review",
+        reason: "Purchase part percentage was invalid.",
+        engine,
+      };
+    }
+
     const description =
       typeof partObj.description === "string" ? partObj.description.trim() : "";
 
-    parts.push({
+    const part: ParsedPurchasePart = {
       categoryId,
       amount: partAmount,
       description,
-    });
+    };
+    if (partAmount === null && partPercentage !== null) {
+      part.percentage = partPercentage;
+    }
+    parts.push(part);
   }
 
-  const primaryPart = selectPrimaryPart(parts);
+  const primaryPart = selectPrimaryPart(parts, approximateAmount) ?? parts[0]!;
   let primaryCategoryId = primaryPart.categoryId;
 
   if (explicitCategory && primaryCategoryId !== explicitCategory.id) {
@@ -199,6 +213,21 @@ function parseOptionalPositiveAmount(value: unknown): number | null | "invalid" 
   return value;
 }
 
+function parseOptionalPercentage(value: unknown): number | null | "invalid" {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > 100
+  ) {
+    return "invalid";
+  }
+  return value;
+}
+
 function parseDateOrFallback(value: unknown, fallback: string): string {
   if (typeof value !== "string") {
     return fallback;
@@ -211,19 +240,6 @@ function parseDateOrFallback(value: unknown, fallback: string): string {
     return fallback;
   }
   return trimmed;
-}
-
-function selectPrimaryPart(parts: ParsedPurchasePart[]): ParsedPurchasePart {
-  let primary = parts[0]!;
-  let highestAmount = primary.amount ?? -1;
-
-  for (const part of parts.slice(1)) {
-    if (part.amount !== null && part.amount > highestAmount) {
-      primary = part;
-      highestAmount = part.amount;
-    }
-  }
-  return primary;
 }
 
 function buildFallbackConciseNote(

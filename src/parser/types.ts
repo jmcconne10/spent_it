@@ -5,6 +5,7 @@ export type ParserEngine = "apple" | "gemini";
 export interface ParsedPurchasePart {
   categoryId: string;
   amount: number | null;
+  percentage?: number | null;
   description: string;
 }
 

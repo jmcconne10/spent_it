@@ -18,7 +18,9 @@ describe("buildParsePrompt", () => {
     expect(prompt).toContain("- Sporting Goods (Shopping)");
     expect(prompt).not.toContain("cat-1:");
     expect(prompt).toContain("categoryName");
+    expect(prompt).toContain("percentage");
     expect(prompt).toContain("Explicit category override");
+    expect(prompt).toContain("the rest");
     expect(prompt).toContain("## Sporting Goods");
     expect(prompt).toContain("Kids sports gear, balls, cleats.");
     expect(prompt).toContain(

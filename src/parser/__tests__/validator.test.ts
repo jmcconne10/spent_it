@@ -288,4 +288,120 @@ describe("validateParsedPurchase", () => {
       expect(result.purchase.parts[0]?.categoryId).toBe("cat-groceries");
     }
   });
+
+  it("parses percentage splits and picks the highest-share part as primary", () => {
+    const result = validateParsedPurchase({
+      rawModelOutput: {
+        store: "Costco",
+        approximateAmount: 100,
+        purchasedAt: null,
+        parts: [
+          {
+            categoryName: "Clothing",
+            amount: null,
+            percentage: 30,
+            description: "Clothing",
+          },
+          {
+            categoryName: "Groceries",
+            amount: null,
+            percentage: null,
+            description: "Groceries",
+          },
+        ],
+        conciseNote: "30% clothing, rest groceries",
+      },
+      rawText: "Spent $100 at Costco, 30% clothing and the rest groceries",
+      capturedAt: "2026-12-05T18:30:00Z",
+      categories: [
+        ...CATEGORIES,
+        { id: "cat-clothing", name: "Clothing", groupName: "Shopping" },
+      ],
+      engine: "gemini",
+    });
+
+    expect(result.status).toBe("parsed");
+    if (result.status === "parsed") {
+      expect(result.purchase.primaryCategoryId).toBe("cat-groceries");
+      expect(result.purchase.parts).toEqual([
+        {
+          categoryId: "cat-clothing",
+          amount: null,
+          percentage: 30,
+          description: "Clothing",
+        },
+        {
+          categoryId: "cat-groceries",
+          amount: null,
+          description: "Groceries",
+        },
+      ]);
+    }
+  });
+
+  it("picks the implied larger remainder as primary when fixed + rest is parsed with a spoken total", () => {
+    const result = validateParsedPurchase({
+      rawModelOutput: {
+        store: "Walmart",
+        approximateAmount: 100,
+        purchasedAt: null,
+        parts: [
+          {
+            categoryName: "Clothing",
+            amount: 40,
+            percentage: null,
+            description: "Clothing",
+          },
+          {
+            categoryName: "Groceries",
+            amount: null,
+            percentage: null,
+            description: "Groceries",
+          },
+        ],
+        conciseNote: "Clothing ($40) and groceries",
+      },
+      rawText:
+        "I spent about $100 at walmart and I want $40 to go to clothing and the rest to grocery",
+      capturedAt: "2026-12-05T18:30:00Z",
+      categories: [
+        ...CATEGORIES,
+        { id: "cat-clothing", name: "Clothing", groupName: "Shopping" },
+      ],
+      engine: "gemini",
+    });
+
+    expect(result.status).toBe("parsed");
+    if (result.status === "parsed") {
+      expect(result.purchase.primaryCategoryId).toBe("cat-groceries");
+      expect(result.purchase.parts[0]).toEqual({
+        categoryId: "cat-clothing",
+        amount: 40,
+        description: "Clothing",
+      });
+      expect(result.purchase.parts[1]).toEqual({
+        categoryId: "cat-groceries",
+        amount: null,
+        description: "Groceries",
+      });
+    }
+  });
+
+  it("returns needs_review when a part percentage is out of range (<= 0 or > 100)", () => {
+    const tooHigh = validateParsedPurchase({
+      rawModelOutput: {
+        store: "Target",
+        approximateAmount: 50,
+        purchasedAt: null,
+        parts: [
+          { categoryId: "cat-groceries", amount: null, percentage: 150, description: "Food" },
+        ],
+        conciseNote: "Food",
+      },
+      capturedAt: "2026-12-05T18:30:00Z",
+      categories: CATEGORIES,
+      engine: "apple",
+    });
+    expect(tooHigh.status).toBe("needs_review");
+  });
 });

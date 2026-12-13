@@ -1,3 +1,4 @@
+import { isSplitParts } from "../matcher/splitMath.ts";
 import type { NoteStatus, PurchaseNote } from "../storage/types.ts";
 
 export type TransactionStatusFilter =
@@ -38,18 +39,58 @@ export function getStatusBucket(
   }
 }
 
+export function resolveNoteCategoryNames(
+  note: PurchaseNote,
+  categoryNameById: ReadonlyMap<string, string>
+): string[] {
+  if (note.claim?.appliedSplits && note.claim.appliedSplits.length > 1) {
+    const names: string[] = [];
+    for (const split of note.claim.appliedSplits) {
+      const name =
+        split.categoryName ??
+        categoryNameById.get(split.categoryId) ??
+        UNKNOWN_CATEGORIZED_LABEL;
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+    }
+    return names.length > 0 ? names : [UNCATEGORIZED_LABEL];
+  }
+
+  if (isSplitParts(note.parts)) {
+    const names: string[] = [];
+    for (const part of note.parts) {
+      const name =
+        categoryNameById.get(part.categoryId) ?? UNKNOWN_CATEGORIZED_LABEL;
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+    }
+    return names.length > 0 ? names : [UNCATEGORIZED_LABEL];
+  }
+
+  if (note.claim?.matchedCategoryName) {
+    return [note.claim.matchedCategoryName];
+  }
+  const resolvedId = note.claim?.matchedCategoryId ?? note.primaryCategoryId;
+  if (!resolvedId) {
+    return [UNCATEGORIZED_LABEL];
+  }
+  return [categoryNameById.get(resolvedId) ?? UNKNOWN_CATEGORIZED_LABEL];
+}
+
 export function resolveNoteCategoryLabel(
   note: PurchaseNote,
   categoryNameById: ReadonlyMap<string, string>
 ): string {
-  if (note.claim?.matchedCategoryName) {
-    return note.claim.matchedCategoryName;
+  const names = resolveNoteCategoryNames(note, categoryNameById);
+  const isSplit =
+    (note.claim?.appliedSplits && note.claim.appliedSplits.length > 1) ||
+    isSplitParts(note.parts);
+  if (isSplit) {
+    return `Split · ${names.join(" + ")}`;
   }
-  const resolvedId = note.claim?.matchedCategoryId ?? note.primaryCategoryId;
-  if (!resolvedId) {
-    return UNCATEGORIZED_LABEL;
-  }
-  return categoryNameById.get(resolvedId) ?? UNKNOWN_CATEGORIZED_LABEL;
+  return names[0] ?? UNCATEGORIZED_LABEL;
 }
 
 export function computeStatusCounts(
@@ -75,11 +116,13 @@ export function extractAvailableCategories(
   let hasUncategorized = false;
 
   for (const note of notes) {
-    const label = resolveNoteCategoryLabel(note, categoryNameById);
-    if (label === UNCATEGORIZED_LABEL) {
-      hasUncategorized = true;
-    } else if (label !== UNKNOWN_CATEGORIZED_LABEL) {
-      names.add(label);
+    const labels = resolveNoteCategoryNames(note, categoryNameById);
+    for (const label of labels) {
+      if (label === UNCATEGORIZED_LABEL) {
+        hasUncategorized = true;
+      } else if (label !== UNKNOWN_CATEGORIZED_LABEL) {
+        names.add(label);
+      }
     }
   }
 
@@ -106,8 +149,12 @@ export function filterTransactions(
         return false;
       }
 
+      const categoryNames = resolveNoteCategoryNames(note, categoryNameById);
       const categoryLabel = resolveNoteCategoryLabel(note, categoryNameById);
-      if (filter.category !== null && categoryLabel !== filter.category) {
+      if (
+        filter.category !== null &&
+        !categoryNames.includes(filter.category)
+      ) {
         return false;
       }
 
@@ -119,6 +166,8 @@ export function filterTransactions(
           note.claim?.matchedMerchantName,
           note.claim?.matchedAccountName,
           categoryLabel,
+          ...categoryNames,
+          ...note.parts.map((p) => p.description),
         ]
           .filter((v): v is string => Boolean(v))
           .join(" ")

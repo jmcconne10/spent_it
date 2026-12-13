@@ -9,6 +9,8 @@ import {
   type MonarchCategory,
   type MonarchClient,
   type MonarchClientOptions,
+  type MonarchSplitInput,
+  type MonarchSplitTransaction,
   type MonarchTag,
   type MonarchTransaction,
   type MonarchUserProfile,
@@ -96,6 +98,7 @@ const TRANSACTION_FIELDS = `
   date
   notes
   needsReview
+  isSplitTransaction
   account {
     id
     displayName
@@ -139,6 +142,7 @@ const GET_TRANSACTION_QUERY = `
   query GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
     getTransaction(id: $id, redirectPosted: $redirectPosted) {
       ${TRANSACTION_FIELDS}
+      hasSplitTransactions
     }
   }
 `;
@@ -171,6 +175,38 @@ const SET_TRANSACTION_TAGS_MUTATION = `
   }
 `;
 
+const SPLIT_TRANSACTION_MUTATION = `
+  mutation Common_SplitTransactionMutation($input: UpdateTransactionSplitMutationInput!) {
+    updateTransactionSplit(input: $input) {
+      errors {
+        fieldErrors {
+          field
+          messages
+        }
+        message
+        code
+      }
+      transaction {
+        id
+        hasSplitTransactions
+        splitTransactions {
+          id
+          merchant {
+            id
+            name
+          }
+          category {
+            id
+            name
+          }
+          amount
+          notes
+        }
+      }
+    }
+  }
+`;
+
 interface RawMonarchTransaction {
   id: string;
   date: string;
@@ -179,6 +215,8 @@ interface RawMonarchTransaction {
   isRecurring?: boolean | null;
   notes?: string | null;
   needsReview?: boolean | null;
+  isSplitTransaction?: boolean | null;
+  hasSplitTransactions?: boolean | null;
   account?: { id?: string; displayName?: string | null } | null;
   merchant?: { id?: string; name?: string | null } | null;
   category?: {
@@ -538,6 +576,63 @@ export function createMonarchClient(
 
       return latest;
     },
+
+    async splitTransaction(
+      transactionId: string,
+      splits: ReadonlyArray<MonarchSplitInput>
+    ): Promise<MonarchSplitTransaction[]> {
+      const data = await graphql<{
+        updateTransactionSplit: {
+          errors?:
+            | {
+                message?: string;
+                fieldErrors?: Array<{ field?: string; messages?: string[] }>;
+              }
+            | Array<{ message?: string }>
+            | null;
+          transaction?: {
+            id: string;
+            hasSplitTransactions?: boolean;
+            splitTransactions?: Array<{
+              id: string;
+              amount: number;
+              notes?: string | null;
+              merchant?: { id?: string; name?: string | null } | null;
+              category?: { id?: string; name?: string | null } | null;
+            }> | null;
+          } | null;
+        };
+      }>("Common_SplitTransactionMutation", SPLIT_TRANSACTION_MUTATION, {
+        input: {
+          transactionId,
+          splitData: splits.map((s) => ({
+            merchantName: s.merchantName,
+            amount: s.amount,
+            categoryId: s.categoryId,
+          })),
+        },
+      });
+
+      const errorMessage = extractMutationError(
+        data.updateTransactionSplit.errors
+      );
+      if (errorMessage || !data.updateTransactionSplit.transaction) {
+        throw new MonarchApiError(
+          errorMessage ?? "Monarch failed to split transaction"
+        );
+      }
+
+      const rawChildren =
+        data.updateTransactionSplit.transaction.splitTransactions ?? [];
+      return rawChildren.map((child) => ({
+        id: child.id,
+        merchantName: child.merchant?.name ?? "",
+        categoryId: child.category?.id ?? null,
+        categoryName: child.category?.name ?? null,
+        amount: child.amount,
+        notes: child.notes ?? "",
+      }));
+    },
   };
 }
 
@@ -562,11 +657,20 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
       color: tag.color ?? null,
     })),
     needsReview: raw.needsReview ?? false,
+    ...(raw.isSplitTransaction ? { isSplitTransaction: true } : {}),
+    ...(raw.hasSplitTransactions ? { hasSplitTransactions: true } : {}),
   };
 }
 
 function extractMutationError(
-  errors: { message?: string } | Array<{ message?: string }> | null | undefined
+  errors:
+    | {
+        message?: string;
+        fieldErrors?: Array<{ field?: string; messages?: string[] }>;
+      }
+    | Array<{ message?: string }>
+    | null
+    | undefined
 ): string | null {
   if (!errors) {
     return null;
@@ -578,7 +682,13 @@ function extractMutationError(
       .join("; ");
     return joined || null;
   }
-  return errors.message ?? null;
+  const fieldMsgs = (errors.fieldErrors ?? [])
+    .flatMap((fe) => fe.messages ?? [])
+    .filter(Boolean);
+  if (errors.message && fieldMsgs.length > 0) {
+    return `${errors.message}: ${fieldMsgs.join("; ")}`;
+  }
+  return errors.message ?? (fieldMsgs.length > 0 ? fieldMsgs.join("; ") : null);
 }
 
 function extractFirstName(

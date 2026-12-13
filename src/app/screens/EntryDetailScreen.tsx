@@ -14,6 +14,7 @@ import {
   MATCH_WINDOW_DAYS_BACK,
   MATCH_WINDOW_DAYS_FORWARD,
 } from "../../matcher/matchNote.ts";
+import { computeSplitPlan, isSplitParts } from "../../matcher/splitMath.ts";
 import type {
   MonarchCategory,
   MonarchClient,
@@ -22,6 +23,13 @@ import type {
 import type { PurchaseNote } from "../../storage/types.ts";
 import type { EditNoteUpdates } from "../../sync/syncService.ts";
 import { formatShortIsoDate } from "../formatDate.ts";
+import {
+  makeSplitDraftKey,
+  parseSplitDraft,
+  partsToSplitDraft,
+  type SplitDraftRow,
+  type SplitRowMode,
+} from "../splitDraft.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface EntryDetailScreenProps {
@@ -66,6 +74,17 @@ export function EntryDetailScreen({
   const [conciseNote, setConciseNote] = useState(
     note.conciseNote ?? note.rawText
   );
+  const initialIsSplit = isSplitParts(note.parts);
+  const [splitMode, setSplitMode] = useState(initialIsSplit);
+  const [splitRows, setSplitRows] = useState<SplitDraftRow[]>(() =>
+    initialIsSplit
+      ? partsToSplitDraft(note.parts, note.primaryCategoryId ?? "")
+      : []
+  );
+  const [activeSplitRowKey, setActiveSplitRowKey] = useState<string | null>(
+    null
+  );
+  const [splitCategorySearch, setSplitCategorySearch] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshingClaim, setRefreshingClaim] = useState(false);
   const [showTxnPicker, setShowTxnPicker] = useState(
@@ -167,13 +186,38 @@ export function EntryDetailScreen({
       return;
     }
 
+    let nextParts = undefined;
+    if (splitMode) {
+      const parsedDraft = parseSplitDraft(splitRows);
+      if (!parsedDraft.ok) {
+        setError(parsedDraft.error);
+        return;
+      }
+      nextParts = parsedDraft.parts;
+    } else if (
+      isSplitParts(note.parts) ||
+      (note.claim?.appliedSplits && note.claim.appliedSplits.length > 0)
+    ) {
+      // Collapsed from split back to a single category
+      nextParts = categoryId
+        ? [
+            {
+              categoryId,
+              amount: parsedAmount,
+              description: conciseNote.trim(),
+            },
+          ]
+        : [];
+    }
+
     setSaving(true);
     try {
       await onSaveEdits({
         store: store.trim() || undefined,
         approximateAmount: parsedAmount,
-        primaryCategoryId: categoryId || undefined,
+        primaryCategoryId: splitMode ? undefined : categoryId || undefined,
         conciseNote: conciseNote.trim(),
+        ...(nextParts !== undefined ? { parts: nextParts } : {}),
       });
       onBack();
     } catch (err) {
@@ -183,10 +227,94 @@ export function EntryDetailScreen({
     }
   }
 
+  function handleEnterSplitMode() {
+    const firstRowKey = makeSplitDraftKey();
+    const secondRowKey = makeSplitDraftKey();
+    setSplitRows([
+      {
+        key: firstRowKey,
+        categoryId: categoryId || "",
+        mode: "amount",
+        valueText: "",
+        description: conciseNote.trim(),
+      },
+      {
+        key: secondRowKey,
+        categoryId: "",
+        mode: "rest",
+        valueText: "",
+        description: "",
+      },
+    ]);
+    setSplitMode(true);
+    setActiveSplitRowKey(categoryId ? secondRowKey : firstRowKey);
+    setSplitCategorySearch("");
+  }
+
+  function handleUpdateSplitRow(
+    key: string,
+    patch: Partial<Omit<SplitDraftRow, "key">>
+  ) {
+    setSplitRows((prev) =>
+      prev.map((row) => (row.key === key ? { ...row, ...patch } : row))
+    );
+  }
+
+  function handleAddSplitRow() {
+    const newKey = makeSplitDraftKey();
+    setSplitRows((prev) => [
+      ...prev,
+      {
+        key: newKey,
+        categoryId: "",
+        mode: "rest",
+        valueText: "",
+        description: "",
+      },
+    ]);
+    setActiveSplitRowKey(newKey);
+    setSplitCategorySearch("");
+  }
+
+  function handleExitSplitMode() {
+    const firstWithCategory = splitRows.find((r) => r.categoryId.trim());
+    if (firstWithCategory) {
+      userEditedCategoryRef.current = true;
+      setCategoryId(firstWithCategory.categoryId);
+    }
+    setSplitRows([]);
+    setSplitMode(false);
+    setActiveSplitRowKey(null);
+  }
+
+  function handleRemoveSplitRow(key: string) {
+    const remaining = splitRows.filter((row) => row.key !== key);
+    if (remaining.length < 2) {
+      const survivor = remaining[0];
+      if (survivor?.categoryId) {
+        userEditedCategoryRef.current = true;
+        setCategoryId(survivor.categoryId);
+      }
+      setSplitRows([]);
+      setSplitMode(false);
+      setActiveSplitRowKey(null);
+      return;
+    }
+    setSplitRows(remaining);
+    if (activeSplitRowKey === key) {
+      setActiveSplitRowKey(null);
+    }
+  }
+
   function handleConfirmUnlink() {
+    const isAppliedSplit = Boolean(
+      note.claim?.appliedSplits && note.claim.appliedSplits.length > 0
+    );
     Alert.alert(
       "Unlink Wrong Match",
-      "Revert this Monarch transaction back to its previous state and keep searching for the real match?",
+      isAppliedSplit
+        ? "Un-split this Monarch transaction back to its original single charge and keep searching for the real match?"
+        : "Revert this Monarch transaction back to its previous state and keep searching for the real match?",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -288,6 +416,66 @@ export function EntryDetailScreen({
     );
   });
 
+  const filteredSplitCategories = categories.filter((c) => {
+    const q = splitCategorySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      (c.groupName?.toLowerCase().includes(q) ?? false)
+    );
+  });
+
+  const splitPreview = useMemo(() => {
+    if (!splitMode) {
+      return null;
+    }
+    const parsedDraft = parseSplitDraft(splitRows);
+    if (!parsedDraft.ok) {
+      return { ok: false as const, text: parsedDraft.error };
+    }
+    const parsedApprox = amountText.trim()
+      ? Number.parseFloat(amountText.trim())
+      : null;
+    const approxTotal =
+      parsedApprox !== null && Number.isFinite(parsedApprox) && parsedApprox > 0
+        ? parsedApprox
+        : null;
+    const referenceAmount =
+      note.claim?.matchedAmount !== undefined
+        ? note.claim.matchedAmount
+        : approxTotal !== null
+          ? -approxTotal
+          : null;
+    if (referenceAmount === null) {
+      return null;
+    }
+    const plan = computeSplitPlan({
+      parts: parsedDraft.parts,
+      actualAmount: referenceAmount,
+      approximateTotal: approxTotal,
+    });
+    if (!plan.ok) {
+      return { ok: false as const, text: plan.reason };
+    }
+    const label = plan.splits
+      .map((line) => {
+        const cat = categoryNameById.get(line.categoryId) ?? "Split";
+        return `$${Math.abs(line.amount).toFixed(2)} ${cat}`;
+      })
+      .join(" + ");
+    return {
+      ok: true as const,
+      text:
+        note.claim?.matchedAmount !== undefined
+          ? `Exact split: ${label}`
+          : `Estimated split: ${label}`,
+    };
+  }, [splitMode, splitRows, amountText, note.claim?.matchedAmount, categories]);
+
+  const appliedSplits = note.claim?.appliedSplits ?? [];
+  const hasAppliedSplits = appliedSplits.length > 0;
+  const noteHasSplitBreakdown = isSplitParts(note.parts);
+
   return (
     <View style={styles.container}>
       <View style={styles.header}>
@@ -319,7 +507,9 @@ export function EntryDetailScreen({
               <Text style={styles.monarchCardTitle}>
                 {note.status === "matched_tie"
                   ? "Tentative Monarch Match (Tie)"
-                  : "Matched in Monarch"}
+                  : hasAppliedSplits
+                    ? "Split in Monarch"
+                    : "Matched in Monarch"}
               </Text>
               <View style={styles.monarchStatusRow}>
                 {refreshingClaim ? (
@@ -371,10 +561,32 @@ export function EntryDetailScreen({
                   ? formatShortIsoDate(note.claim.matchedDate)
                   : "—"}
               </Text>
-              <Text style={styles.monarchMetaLine}>
-                <Text style={styles.monarchMetaLabel}>Category: </Text>
-                {matchedCategoryLabel}
-              </Text>
+              {hasAppliedSplits ? (
+                <View style={styles.appliedSplitsList}>
+                  <Text style={styles.monarchMetaLabel}>Applied splits:</Text>
+                  {appliedSplits.map((split) => (
+                    <View
+                      key={split.monarchTransactionId}
+                      style={styles.appliedSplitRow}
+                    >
+                      <Text style={styles.appliedSplitCat} numberOfLines={1}>
+                        {split.categoryName ??
+                          categoryNameById.get(split.categoryId) ??
+                          "Split"}
+                        {split.appliedNote ? ` — ${split.appliedNote}` : ""}
+                      </Text>
+                      <Text style={styles.appliedSplitAmount}>
+                        ${Math.abs(split.amount).toFixed(2)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.monarchMetaLine}>
+                  <Text style={styles.monarchMetaLabel}>Category: </Text>
+                  {matchedCategoryLabel}
+                </Text>
+              )}
             </View>
 
             <View style={styles.monarchCardActions}>
@@ -431,7 +643,9 @@ export function EntryDetailScreen({
               }}
             >
               <Text style={styles.confirmTieText}>
-                Confirm Linked Transaction (Clear Needs Review)
+                {noteHasSplitBreakdown && !hasAppliedSplits
+                  ? "Confirm & Split Transaction in Monarch"
+                  : "Confirm Linked Transaction (Clear Needs Review)"}
               </Text>
             </Pressable>
 
@@ -493,44 +707,240 @@ export function EntryDetailScreen({
           placeholderTextColor={colors.textSecondary}
         />
 
-        <Text style={styles.label}>Category</Text>
-        <TextInput
-          style={styles.input}
-          value={categorySearch}
-          onChangeText={setCategorySearch}
-          placeholder="Filter Monarch categories..."
-          placeholderTextColor={colors.textSecondary}
-        />
-        <View style={styles.categoryList}>
-          {filteredCategories.slice(0, 12).map((cat) => {
-            const selected = cat.id === categoryId;
-            return (
-              <Pressable
-                key={cat.id}
+        <View style={styles.categoryHeaderRow}>
+          <Text style={styles.label}>
+            {splitMode ? "Split Breakdown" : "Category"}
+          </Text>
+          {splitMode ? (
+            <Pressable
+              style={styles.splitActionBtn}
+              onPress={handleExitSplitMode}
+            >
+              <Text style={styles.splitActionBtnText}>Use single category</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={styles.splitActionBtn}
+              onPress={handleEnterSplitMode}
+            >
+              <Text style={styles.splitActionBtnText}>+ Split</Text>
+            </Pressable>
+          )}
+        </View>
+
+        {splitMode ? (
+          <View style={styles.splitEditor}>
+            {splitRows.map((row, index) => {
+              const rowCatName = row.categoryId
+                ? (categoryNameById.get(row.categoryId) ?? "Select category")
+                : "Select category…";
+              const isPickerOpen = activeSplitRowKey === row.key;
+              const modes: Array<{ id: SplitRowMode; label: string }> = [
+                { id: "amount", label: "$" },
+                { id: "percentage", label: "%" },
+                { id: "rest", label: "Rest" },
+              ];
+              return (
+                <View key={row.key} style={styles.splitRowCard}>
+                  <View style={styles.splitRowTop}>
+                    <Pressable
+                      style={styles.splitCatBtn}
+                      onPress={() => {
+                        setActiveSplitRowKey(isPickerOpen ? null : row.key);
+                        setSplitCategorySearch("");
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.splitCatBtnText,
+                          !row.categoryId && styles.splitCatPlaceholder,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {index + 1}. {rowCatName}
+                      </Text>
+                      <Text style={styles.splitCatChevron}>
+                        {isPickerOpen ? "▲" : "▼"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.splitRemoveBtn}
+                      onPress={() => handleRemoveSplitRow(row.key)}
+                    >
+                      <Text style={styles.splitRemoveBtnText}>×</Text>
+                    </Pressable>
+                  </View>
+
+                  {isPickerOpen ? (
+                    <View style={styles.inlineCatPicker}>
+                      <TextInput
+                        style={styles.input}
+                        value={splitCategorySearch}
+                        onChangeText={setSplitCategorySearch}
+                        placeholder="Search categories…"
+                        placeholderTextColor={colors.textSecondary}
+                      />
+                      <View style={styles.categoryList}>
+                        {filteredSplitCategories.slice(0, 8).map((cat) => {
+                          const selected = cat.id === row.categoryId;
+                          return (
+                            <Pressable
+                              key={cat.id}
+                              style={[
+                                styles.categoryRow,
+                                selected && styles.categoryRowSelected,
+                              ]}
+                              onPress={() => {
+                                handleUpdateSplitRow(row.key, {
+                                  categoryId: cat.id,
+                                });
+                                setActiveSplitRowKey(null);
+                              }}
+                            >
+                              <Text
+                                style={[
+                                  styles.categoryName,
+                                  selected && styles.categoryNameSelected,
+                                ]}
+                              >
+                                {cat.name}
+                              </Text>
+                              {cat.groupName ? (
+                                <Text style={styles.categoryGroup}>
+                                  {cat.groupName}
+                                </Text>
+                              ) : null}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <View style={styles.splitModeRow}>
+                    <View style={styles.splitModePills}>
+                      {modes.map((m) => {
+                        const active = row.mode === m.id;
+                        return (
+                          <Pressable
+                            key={m.id}
+                            style={[
+                              styles.splitModePill,
+                              active && styles.splitModePillActive,
+                            ]}
+                            onPress={() =>
+                              handleUpdateSplitRow(row.key, {
+                                mode: m.id,
+                                valueText: m.id === "rest" ? "" : row.valueText,
+                              })
+                            }
+                          >
+                            <Text
+                              style={[
+                                styles.splitModePillText,
+                                active && styles.splitModePillTextActive,
+                              ]}
+                            >
+                              {m.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {row.mode !== "rest" ? (
+                      <TextInput
+                        style={[styles.input, styles.splitValueInput]}
+                        value={row.valueText}
+                        onChangeText={(val) =>
+                          handleUpdateSplitRow(row.key, { valueText: val })
+                        }
+                        keyboardType="decimal-pad"
+                        placeholder={row.mode === "amount" ? "40" : "50"}
+                        placeholderTextColor={colors.textSecondary}
+                      />
+                    ) : (
+                      <Text style={styles.restHint}>
+                        Remainder of charge
+                      </Text>
+                    )}
+                  </View>
+
+                  <TextInput
+                    style={styles.input}
+                    value={row.description}
+                    onChangeText={(val) =>
+                      handleUpdateSplitRow(row.key, { description: val })
+                    }
+                    placeholder="Note for this split line (optional)"
+                    placeholderTextColor={colors.textSecondary}
+                  />
+                </View>
+              );
+            })}
+
+            {splitPreview ? (
+              <View
                 style={[
-                  styles.categoryRow,
-                  selected && styles.categoryRowSelected,
+                  styles.splitPreviewBox,
+                  !splitPreview.ok && styles.splitPreviewBoxError,
                 ]}
-                onPress={() => {
-                  userEditedCategoryRef.current = true;
-                  setCategoryId(cat.id);
-                }}
               >
                 <Text
                   style={[
-                    styles.categoryName,
-                    selected && styles.categoryNameSelected,
+                    styles.splitPreviewText,
+                    !splitPreview.ok && styles.splitPreviewTextError,
                   ]}
                 >
-                  {cat.name}
+                  {splitPreview.text}
                 </Text>
-                {cat.groupName ? (
-                  <Text style={styles.categoryGroup}>{cat.groupName}</Text>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
+              </View>
+            ) : null}
+
+            <Pressable style={styles.addSplitBtn} onPress={handleAddSplitRow}>
+              <Text style={styles.addSplitBtnText}>+ Add split line</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <TextInput
+              style={styles.input}
+              value={categorySearch}
+              onChangeText={setCategorySearch}
+              placeholder="Filter Monarch categories..."
+              placeholderTextColor={colors.textSecondary}
+            />
+            <View style={styles.categoryList}>
+              {filteredCategories.slice(0, 12).map((cat) => {
+                const selected = cat.id === categoryId;
+                return (
+                  <Pressable
+                    key={cat.id}
+                    style={[
+                      styles.categoryRow,
+                      selected && styles.categoryRowSelected,
+                    ]}
+                    onPress={() => {
+                      userEditedCategoryRef.current = true;
+                      setCategoryId(cat.id);
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.categoryName,
+                        selected && styles.categoryNameSelected,
+                      ]}
+                    >
+                      {cat.name}
+                    </Text>
+                    {cat.groupName ? (
+                      <Text style={styles.categoryGroup}>{cat.groupName}</Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        )}
 
         <Pressable
           style={styles.pickerToggle}
@@ -1030,4 +1440,176 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   deleteButtonText: { color: colors.danger, fontWeight: "600", fontSize: 15 },
+  appliedSplitsList: {
+    marginTop: 4,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    gap: 4,
+  },
+  appliedSplitRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  appliedSplitCat: {
+    fontSize: 13,
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  appliedSplitAmount: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.textPrimary,
+  },
+  categoryHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  splitActionBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  splitActionBtnText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.accent,
+  },
+  splitEditor: {
+    gap: spacing.sm,
+  },
+  splitRowCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.sm,
+    gap: spacing.xs,
+  },
+  splitRowTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  splitCatBtn: {
+    flex: 1,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 9,
+  },
+  splitCatBtnText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  splitCatPlaceholder: {
+    color: colors.textSecondary,
+    fontWeight: "500",
+  },
+  splitCatChevron: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginLeft: spacing.xs,
+  },
+  splitRemoveBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radii.sm,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  splitRemoveBtnText: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: colors.danger,
+    lineHeight: 20,
+  },
+  inlineCatPicker: {
+    gap: spacing.xs,
+  },
+  splitModeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  splitModePills: {
+    flexDirection: "row",
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.sm,
+    padding: 2,
+    gap: 2,
+  },
+  splitModePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  splitModePillActive: {
+    backgroundColor: colors.accent,
+  },
+  splitModePillText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.textSecondary,
+  },
+  splitModePillTextActive: {
+    color: colors.accentText,
+  },
+  splitValueInput: {
+    flex: 1,
+  },
+  restHint: {
+    flex: 1,
+    fontSize: 13,
+    fontStyle: "italic",
+    color: colors.textSecondary,
+    paddingHorizontal: spacing.xs,
+  },
+  splitPreviewBox: {
+    backgroundColor: colors.successBg,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  splitPreviewBoxError: {
+    backgroundColor: colors.dangerBg,
+    borderColor: colors.dangerBorder,
+  },
+  splitPreviewText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.success,
+  },
+  splitPreviewTextError: {
+    color: colors.danger,
+  },
+  addSplitBtn: {
+    paddingVertical: 10,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+  },
+  addSplitBtnText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.accent,
+  },
 });
