@@ -3,6 +3,8 @@ import {
   MonarchSessionExpiredError,
   type MonarchCategory,
   type MonarchClient,
+  type MonarchSplitInput,
+  type MonarchSplitTransaction,
   type MonarchTag,
   type MonarchTransaction,
   type UpdateTransactionParams,
@@ -19,6 +21,7 @@ import { createSyncService } from "../syncService.ts";
 const CATEGORIES: MonarchCategory[] = [
   { id: "cat-groceries", name: "Groceries", groupName: "Food & Dining" },
   { id: "cat-sporting", name: "Sporting Goods", groupName: "Shopping" },
+  { id: "cat-clothing", name: "Clothing", groupName: "Shopping" },
 ];
 
 interface FakeMonarchHarness {
@@ -26,6 +29,10 @@ interface FakeMonarchHarness {
   transactions: Map<string, MonarchTransaction>;
   tags: MonarchTag[];
   updateCalls: Array<{ id: string; updates: UpdateTransactionParams }>;
+  splitCalls: Array<{
+    transactionId: string;
+    splits: ReadonlyArray<MonarchSplitInput>;
+  }>;
   failNextWith?: Error;
 }
 
@@ -34,13 +41,21 @@ function createFakeMonarch(
   initialTags: MonarchTag[] = []
 ): FakeMonarchHarness {
   const transactions = new Map(initialTransactions.map((t) => [t.id, { ...t }]));
+  const splitParentIds = new Set<string>();
+  const splitChildrenByParent = new Map<string, string[]>();
   const tags = [...initialTags];
   const updateCalls: Array<{ id: string; updates: UpdateTransactionParams }> = [];
+  const splitCalls: Array<{
+    transactionId: string;
+    splits: ReadonlyArray<MonarchSplitInput>;
+  }> = [];
+  let splitSeq = 0;
 
   const harness: FakeMonarchHarness = {
     transactions,
     tags,
     updateCalls,
+    splitCalls,
     client: {
       async login() {
         return { status: "authenticated", token: "tok" };
@@ -68,10 +83,12 @@ function createFakeMonarch(
         return tag;
       },
       async getTransactions() {
-        return Array.from(transactions.values()).map((t) => ({
-          ...t,
-          tags: [...t.tags],
-        }));
+        return Array.from(transactions.values())
+          .filter((t) => !splitParentIds.has(t.id))
+          .map((t) => ({
+            ...t,
+            tags: [...t.tags],
+          }));
       },
       async getTransaction(id: string) {
         const t = transactions.get(id);
@@ -103,6 +120,70 @@ function createFakeMonarch(
         };
         transactions.set(id, next);
         return next;
+      },
+      async splitTransaction(
+        transactionId: string,
+        splits: ReadonlyArray<MonarchSplitInput>
+      ): Promise<MonarchSplitTransaction[]> {
+        splitCalls.push({ transactionId, splits: [...splits] });
+        const parent = transactions.get(transactionId);
+        if (!parent) {
+          throw new Error(`Missing parent txn ${transactionId}`);
+        }
+        const prevChildIds = splitChildrenByParent.get(transactionId) ?? [];
+        for (const cid of prevChildIds) {
+          transactions.delete(cid);
+        }
+        if (splits.length === 0) {
+          splitParentIds.delete(transactionId);
+          splitChildrenByParent.delete(transactionId);
+          return [];
+        }
+
+        const sumCents = splits.reduce(
+          (sum, s) => sum + Math.round(s.amount * 100),
+          0
+        );
+        if (sumCents !== Math.round(parent.amount * 100)) {
+          throw new Error(
+            `Split sum ${sumCents} does not match parent ${Math.round(parent.amount * 100)}`
+          );
+        }
+
+        splitParentIds.add(transactionId);
+        const childIds: string[] = [];
+        const created: MonarchSplitTransaction[] = splits.map((s) => {
+          splitSeq += 1;
+          const id = `${transactionId}:split:${splitSeq}`;
+          childIds.push(id);
+          const catName =
+            CATEGORIES.find((c) => c.id === s.categoryId)?.name ?? null;
+          transactions.set(id, {
+            id,
+            date: parent.date,
+            amount: s.amount,
+            pending: parent.pending,
+            accountId: parent.accountId,
+            accountName: parent.accountName,
+            merchantName: s.merchantName,
+            categoryId: s.categoryId,
+            categoryName: catName,
+            notes: "",
+            tags: [],
+            needsReview: false,
+            isSplitTransaction: true,
+          });
+          return {
+            id,
+            merchantName: s.merchantName,
+            categoryId: s.categoryId,
+            categoryName: catName,
+            amount: s.amount,
+            notes: "",
+          };
+        });
+        splitChildrenByParent.set(transactionId, childIds);
+        return created;
       },
     },
   };

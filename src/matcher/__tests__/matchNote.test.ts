@@ -440,4 +440,66 @@ describe("matchNote", () => {
     );
     expect(onlyExcluded).toEqual({ status: "no_match" });
   });
+
+  it("skips pending transactions when requirePosted is true (for split notes)", () => {
+    const pendingWalmart = makeTxn({
+      id: "txn-pending",
+      merchantName: "WALMART SUPERCENTER",
+      amount: -102.5,
+      date: "2026-12-06",
+      pending: true,
+    });
+    const postedWalmart = makeTxn({
+      id: "txn-posted",
+      merchantName: "WALMART SUPERCENTER",
+      amount: -102.5,
+      date: "2026-12-07",
+      pending: false,
+    });
+
+    const whilePending = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 100,
+        anchorDate: "2026-12-06",
+        requirePosted: true,
+      },
+      [pendingWalmart]
+    );
+    expect(whilePending).toEqual({ status: "no_match" });
+
+    const oncePosted = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 100,
+        anchorDate: "2026-12-06",
+        requirePosted: true,
+      },
+      [pendingWalmart, postedWalmart]
+    );
+    expect(oncePosted.status).toBe("matched");
+    if (oncePosted.status === "matched") {
+      expect(oncePosted.transaction.id).toBe("txn-posted");
+    }
+  });
+
+  it("skips transactions that are already split children (isSplitTransaction)", () => {
+    const alreadySplit = makeTxn({
+      id: "txn-split-child",
+      merchantName: "WALMART",
+      amount: -40.0,
+      date: "2026-12-06",
+      isSplitTransaction: true,
+    });
+
+    const result = matchNote(
+      {
+        store: "Walmart",
+        approximateAmount: 40,
+        anchorDate: "2026-12-06",
+      },
+      [alreadySplit]
+    );
+    expect(result).toEqual({ status: "no_match" });
+  });
 });

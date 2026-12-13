@@ -61,6 +61,7 @@ export interface MonarchTransaction {
   notes: string;
   tags: MonarchTag[];
   needsReview: boolean;
+  isSplitTransaction?: boolean;
 }
 
 export interface GetTransactionsParams {
@@ -74,6 +75,21 @@ export interface UpdateTransactionParams {
   notes?: string;
   needsReview?: boolean;
   tagIds?: string[];
+}
+
+export interface MonarchSplitInput {
+  merchantName: string;
+  amount: number;
+  categoryId: string;
+}
+
+export interface MonarchSplitTransaction {
+  id: string;
+  merchantName: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  amount: number;
+  notes: string;
 }
 
 export class MonarchAuthError extends Error {
@@ -116,4 +132,8 @@ export interface MonarchClient {
     id: string,
     updates: UpdateTransactionParams
   ): Promise<MonarchTransaction>;
+  splitTransaction(
+    transactionId: string,
+    splits: ReadonlyArray<MonarchSplitInput>
+  ): Promise<MonarchSplitTransaction[]>;
 }

@@ -288,4 +288,141 @@ describe("MonarchClient write & single-transaction operations", () => {
       client.updateTransaction("txn-42", { categoryId: "bad-cat" })
     ).rejects.toThrow(MonarchApiError);
   });
+
+  it("splits a transaction via Common_SplitTransactionMutation and normalizes returned children", async () => {
+    let sentOp = "";
+    let sentVariables: Record<string, unknown> | undefined;
+
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as {
+        operationName: string;
+        variables: Record<string, unknown>;
+      };
+      sentOp = body.operationName;
+      sentVariables = body.variables;
+      return jsonResponse({
+        data: {
+          updateTransactionSplit: {
+            errors: null,
+            transaction: {
+              id: "txn-parent",
+              hasSplitTransactions: true,
+              splitTransactions: [
+                {
+                  id: "txn-child-1",
+                  amount: -40.0,
+                  notes: "",
+                  merchant: { id: "m-1", name: "Walmart" },
+                  category: { id: "cat-cloth", name: "Clothing" },
+                },
+                {
+                  id: "txn-child-2",
+                  amount: -64.37,
+                  notes: "",
+                  merchant: { id: "m-1", name: "Walmart" },
+                  category: { id: "cat-groc", name: "Groceries" },
+                },
+              ],
+            },
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const splits = await client.splitTransaction("txn-parent", [
+      { merchantName: "Walmart", amount: -40.0, categoryId: "cat-cloth" },
+      { merchantName: "Walmart", amount: -64.37, categoryId: "cat-groc" },
+    ]);
+
+    expect(sentOp).toBe("Common_SplitTransactionMutation");
+    expect(sentVariables).toEqual({
+      input: {
+        transactionId: "txn-parent",
+        splitData: [
+          { merchantName: "Walmart", amount: -40.0, categoryId: "cat-cloth" },
+          { merchantName: "Walmart", amount: -64.37, categoryId: "cat-groc" },
+        ],
+      },
+    });
+    expect(splits).toEqual([
+      {
+        id: "txn-child-1",
+        merchantName: "Walmart",
+        categoryId: "cat-cloth",
+        categoryName: "Clothing",
+        amount: -40.0,
+        notes: "",
+      },
+      {
+        id: "txn-child-2",
+        merchantName: "Walmart",
+        categoryId: "cat-groc",
+        categoryName: "Groceries",
+        amount: -64.37,
+        notes: "",
+      },
+    ]);
+  });
+
+  it("un-splits a transaction when passed an empty split list and throws on domain errors", async () => {
+    let sentVariables: Record<string, unknown> | undefined;
+    let shouldFail = false;
+
+    const fakeFetch: typeof fetch = async (_input, init = {}) => {
+      const body = JSON.parse(String(init.body)) as {
+        variables: Record<string, unknown>;
+      };
+      sentVariables = body.variables;
+      if (shouldFail) {
+        return jsonResponse({
+          data: {
+            updateTransactionSplit: {
+              errors: {
+                message: "Split amounts must sum to transaction amount",
+                fieldErrors: [],
+              },
+              transaction: null,
+            },
+          },
+        });
+      }
+      return jsonResponse({
+        data: {
+          updateTransactionSplit: {
+            errors: null,
+            transaction: {
+              id: "txn-parent",
+              hasSplitTransactions: false,
+              splitTransactions: [],
+            },
+          },
+        },
+      });
+    };
+
+    const client = createMonarchClient({
+      token: "tok_valid",
+      deviceUuid: "device-uuid-1234",
+      fetch: fakeFetch,
+    });
+
+    const cleared = await client.splitTransaction("txn-parent", []);
+    expect(sentVariables).toEqual({
+      input: { transactionId: "txn-parent", splitData: [] },
+    });
+    expect(cleared).toEqual([]);
+
+    shouldFail = true;
+    await expect(
+      client.splitTransaction("txn-parent", [
+        { merchantName: "Walmart", amount: -40, categoryId: "cat-cloth" },
+      ])
+    ).rejects.toThrow(MonarchApiError);
+  });
 });

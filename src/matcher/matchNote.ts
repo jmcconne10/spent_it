@@ -20,6 +20,7 @@ export interface MatchableNote {
   anchorDate: string; // ISO date or timestamp
   excludedTransactionIds?: ReadonlyArray<string>;
   excludedAccountIds?: ReadonlyArray<string>;
+  requirePosted?: boolean;
 }
 
 export type MatchResult =
@@ -60,6 +61,12 @@ export function matchNote(
       continue;
     }
     if (txn.amount >= 0) {
+      continue;
+    }
+    if (txn.isSplitTransaction) {
+      continue;
+    }
+    if (note.requirePosted && txn.pending) {
       continue;
     }
     if (hasPersonNoteTag(txn)) {
