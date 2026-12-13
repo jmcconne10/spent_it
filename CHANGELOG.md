@@ -3,6 +3,14 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] (Build 7) — 2026-12-13
+
+### Added
+- **Split transactions for Monarch Money:** Speak or type rough purchase splits using fixed amounts plus remainder (e.g., *"$100 at Walmart, $40 to clothing and the rest to grocery"*), all-dollar rough breakdowns, or percentages/fractions (*"half groceries, half household"*), while casual multi-item mentions without a breakdown remain single transactions.
+- **Exact-cent split calculation & safe posting rules:** Keeps fixed amounts exact with the penny-accurate remainder on *"the rest"*, scales proportionally when all parts have rough amounts or percentages, waits for pending charges to post before splitting (avoiding Monarch pending-split errors and ghost splits), defers splitting on ties until confirmed, and guards against already-split transactions.
+- **Per-line Monarch notes, tags, & full revert:** Applies each split part's clean description (preserving any existing Monarch note) and your per-person tag to every split child, and automatically un-splits back to the original single transaction and restores its original category, note, and tags on both **Unlink** and **Delete**.
+- **Split cards, filtering, & Entry Detail Split Breakdown editor:** Shows compact `Split · Category A + Category B` badges and applied split amounts on cards, filters split notes under any constituent category in **Transactions**, and adds an interactive **Split Breakdown** editor in **Entry Detail** with `$` / `%` / `Rest` modes, live exact-split preview, `+ Split` / `Use single category` toggles, and live Monarch re-sync when editing matched posted transactions.
+
 ## [1.0.5] (Build 6) — 2026-12-12
 
 ### Added
