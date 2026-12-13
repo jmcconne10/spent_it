@@ -7,12 +7,23 @@ import {
   matchNote,
 } from "../matcher/matchNote.ts";
 import {
+  computeSplitPlan,
+  isSplitParts,
+  type PlannedSplitLine,
+} from "../matcher/splitMath.ts";
+import {
   MonarchSessionExpiredError,
   type MonarchClient,
+  type MonarchSplitTransaction,
   type MonarchTransaction,
 } from "../monarch/types.ts";
-import { ParserTransientError, type NoteParser } from "../parser/types.ts";
+import {
+  ParserTransientError,
+  type NoteParser,
+  type ParsedPurchasePart,
+} from "../parser/types.ts";
 import type {
+  AppliedSplitSnapshot,
   NoteRepository,
   PreClaimSnapshot,
   PurchaseNote,
@@ -59,6 +70,7 @@ export interface EditNoteUpdates {
   purchasedAt?: string;
   primaryCategoryId?: string;
   conciseNote?: string;
+  parts?: ParsedPurchasePart[];
 }
 
 export interface SyncService {
@@ -105,12 +117,122 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   }
 
   async function revertClaim(claim: PreClaimSnapshot): Promise<void> {
+    if (claim.appliedSplits && claim.appliedSplits.length > 0) {
+      await monarch.splitTransaction(claim.monarchTransactionId, []);
+    }
     await monarch.updateTransaction(claim.monarchTransactionId, {
       categoryId: claim.originalCategoryId,
       notes: claim.originalNote,
       needsReview: claim.originalNeedsReview,
       tagIds: claim.originalTagIds,
     });
+  }
+
+  async function applySplitPlanToParent(
+    note: PurchaseNote,
+    parentTxn: MonarchTransaction,
+    baseClaim: PreClaimSnapshot,
+    planSplits: ReadonlyArray<PlannedSplitLine>,
+    tagId: string,
+    categoryNameById?: Map<string, string>
+  ): Promise<AppliedSplitSnapshot[]> {
+    const merchantName = parentTxn.merchantName || note.store || "Purchase";
+    const createdChildren = await monarch.splitTransaction(
+      parentTxn.id,
+      planSplits.map((line) => ({
+        merchantName,
+        amount: line.amount,
+        categoryId: line.categoryId,
+      }))
+    );
+
+    const paired = pairCreatedSplits(createdChildren, planSplits);
+    const nextTagIds = Array.from(
+      new Set([...baseClaim.originalTagIds, tagId])
+    );
+    const appliedSplits: AppliedSplitSnapshot[] = [];
+
+    for (const { child, planned } of paired) {
+      const categoryName =
+        categoryNameById?.get(planned.categoryId) ?? child.categoryName ?? null;
+      const partLabel =
+        planned.description.trim() ||
+        categoryName ||
+        note.conciseNote ||
+        note.rawText;
+      const childNote = combineNotes(baseClaim.originalNote, partLabel);
+
+      await monarch.updateTransaction(child.id, {
+        notes: childNote,
+        tagIds: nextTagIds,
+        needsReview: false,
+      });
+
+      appliedSplits.push({
+        monarchTransactionId: child.id,
+        categoryId: planned.categoryId,
+        categoryName,
+        amount: child.amount,
+        appliedNote: partLabel,
+      });
+    }
+
+    return appliedSplits;
+  }
+
+  async function claimSplitTransaction(
+    note: PurchaseNote,
+    txn: MonarchTransaction,
+    planSplits: ReadonlyArray<PlannedSplitLine>,
+    tagId: string,
+    now: string,
+    options?: {
+      categoryNameById?: Map<string, string>;
+      excludedTransactionIds?: string[];
+    }
+  ): Promise<PurchaseNote> {
+    const appliedNote = note.conciseNote ?? note.rawText;
+    const baseClaim: PreClaimSnapshot = {
+      monarchTransactionId: txn.id,
+      originalCategoryId: txn.categoryId,
+      originalNote: txn.notes,
+      originalNeedsReview: txn.needsReview,
+      originalTagIds: txn.tags.map((t) => t.id),
+      appliedNote,
+      appliedTagId: tagId,
+      claimedAt: now,
+    };
+
+    const appliedSplits = await applySplitPlanToParent(
+      note,
+      txn,
+      baseClaim,
+      planSplits,
+      tagId,
+      options?.categoryNameById
+    );
+
+    const claim: PreClaimSnapshot = {
+      ...applyFreshTransactionToClaim(
+        baseClaim,
+        txn,
+        options?.categoryNameById
+      ),
+      appliedSplits,
+    };
+
+    const updated: PurchaseNote = {
+      ...note,
+      status: "matched",
+      parseError: null,
+      claim,
+      tieCandidateIds: [],
+      excludedTransactionIds:
+        options?.excludedTransactionIds ?? note.excludedTransactionIds,
+      updatedAt: now,
+    };
+    await repo.save(updated);
+    return updated;
   }
 
   async function claimTransaction(
@@ -282,6 +404,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             if (!note.store || !note.primaryCategoryId) {
               continue;
             }
+            const noteIsSplit = isSplitParts(note.parts);
             const anchorDate = note.purchasedAt ?? note.capturedAt;
             const availableTxns = transactions.filter(
               (t) =>
@@ -295,6 +418,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
                 anchorDate,
                 excludedTransactionIds: note.excludedTransactionIds,
                 excludedAccountIds,
+                requirePosted: noteIsSplit,
               },
               availableTxns
             );
@@ -337,9 +461,14 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
 
             // Re-fetch right before claiming to prevent two-phone races (Q7).
             const fresh = await monarch.getTransaction(candidate.id);
-            if (!fresh || hasPersonNoteTag(fresh)) {
+            if (
+              !fresh ||
+              hasPersonNoteTag(fresh) ||
+              fresh.isSplitTransaction ||
+              (noteIsSplit && fresh.pending)
+            ) {
               log(
-                `Skipped "${candidate.merchantName}" on re-fetch (tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}).`,
+                `Skipped "${candidate.merchantName}" on re-fetch (tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}, split=${fresh?.isSplitTransaction ?? false}, pending=${fresh?.pending ?? false}).`,
                 "warn"
               );
               continue;
@@ -347,6 +476,42 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
 
             if (!personTagId) {
               personTagId = await ensurePersonTag(tagName);
+            }
+
+            if (!isTie && noteIsSplit) {
+              const plan = computeSplitPlan({
+                parts: note.parts,
+                actualAmount: fresh.amount,
+                approximateTotal: note.approximateAmount,
+              });
+              if (!plan.ok) {
+                log(
+                  `Split plan needs review for "${note.store}": ${plan.reason}`,
+                  "warn"
+                );
+                await repo.save({
+                  ...note,
+                  status: "needs_review",
+                  parseError: plan.reason,
+                  updatedAt: now,
+                });
+                continue;
+              }
+
+              await claimSplitTransaction(
+                note,
+                fresh,
+                plan.splits,
+                personTagId,
+                now,
+                { categoryNameById }
+              );
+              claimedIds.add(fresh.id);
+              log(
+                `Split-matched "${note.store}" -> "${fresh.merchantName}" ($${Math.abs(fresh.amount).toFixed(2)}, ${plan.splits.length} splits).`
+              );
+              matchedCount++;
+              continue;
             }
 
             await claimTransaction(note, fresh, personTagId, now, {
@@ -458,8 +623,12 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
           ? updates.approximateAmount
           : existing.approximateAmount;
       const nextPurchasedAt = updates.purchasedAt ?? existing.purchasedAt;
+      const nextParts = updates.parts ?? existing.parts;
       const nextCategoryId =
-        updates.primaryCategoryId ?? existing.primaryCategoryId;
+        updates.primaryCategoryId ??
+        (updates.parts
+          ? derivePrimaryCategoryId(nextParts, nextAmount)
+          : existing.primaryCategoryId);
       const nextConciseNote = updates.conciseNote ?? existing.conciseNote;
 
       let nextStatus = existing.status;
@@ -469,35 +638,127 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         nextParseError = null;
       }
 
+      const candidateNote: PurchaseNote = {
+        ...existing,
+        store: nextStore,
+        approximateAmount: nextAmount,
+        purchasedAt: nextPurchasedAt,
+        primaryCategoryId: nextCategoryId,
+        conciseNote: nextConciseNote,
+        parts: nextParts,
+        status: nextStatus,
+        parseError: nextParseError,
+        updatedAt: now,
+      };
+
       let nextClaim = existing.claim;
       if (existing.claim) {
-        const appliedNote = nextConciseNote ?? existing.rawText;
-        const combinedNote = combineNotes(
-          existing.claim.originalNote,
-          appliedNote
+        const wasSplit = Boolean(
+          existing.claim.appliedSplits &&
+            existing.claim.appliedSplits.length > 0
         );
-        const updatedTxn = await monarch.updateTransaction(
-          existing.claim.monarchTransactionId,
-          {
-            categoryId: nextCategoryId,
-            notes: combinedNote,
+        const willBeSplit = isSplitParts(nextParts);
+
+        if (willBeSplit && existing.status !== "matched_tie") {
+          const freshParent = await monarch.getTransaction(
+            existing.claim.monarchTransactionId
+          );
+          if (freshParent?.pending || existing.claim.matchedPending) {
+            throw new Error(
+              "Wait for this transaction to post before splitting it in Monarch."
+            );
           }
-        );
-        let categoryNameById: Map<string, string> | undefined;
-        if (nextCategoryId && nextCategoryId !== existing.primaryCategoryId) {
+          const actualAmount =
+            freshParent?.amount ?? existing.claim.matchedAmount;
+          if (actualAmount === undefined) {
+            throw new Error(
+              "Could not determine the matched transaction amount to split."
+            );
+          }
+          const plan = computeSplitPlan({
+            parts: nextParts,
+            actualAmount,
+            approximateTotal: nextAmount,
+          });
+          if (!plan.ok) {
+            throw new Error(plan.reason);
+          }
+
           const cats = await monarch.getCategories().catch(() => []);
-          categoryNameById = new Map(cats.map((c) => [c.id, c.name]));
-        }
-        const effectiveCategoryId = nextCategoryId ?? updatedTxn.categoryId;
-        const effectiveCategoryName =
-          (effectiveCategoryId
-            ? categoryNameById?.get(effectiveCategoryId)
-            : null) ??
-          (updatedTxn.categoryId === effectiveCategoryId
-            ? (updatedTxn.categoryName ?? null)
-            : null);
-        nextClaim = {
-          ...applyFreshTransactionToClaim(
+          const categoryNameById = new Map(cats.map((c) => [c.id, c.name]));
+          const parentForSplit: MonarchTransaction = freshParent ?? {
+            id: existing.claim.monarchTransactionId,
+            date: existing.claim.matchedDate ?? now.slice(0, 10),
+            amount: actualAmount,
+            pending: false,
+            merchantName:
+              existing.claim.matchedMerchantName ?? nextStore ?? "Purchase",
+            categoryId: existing.claim.originalCategoryId,
+            notes: existing.claim.originalNote,
+            tags: [],
+            needsReview: false,
+          };
+          const appliedSplits = await applySplitPlanToParent(
+            candidateNote,
+            parentForSplit,
+            existing.claim,
+            plan.splits,
+            existing.claim.appliedTagId,
+            categoryNameById
+          );
+          nextClaim = {
+            ...(freshParent
+              ? applyFreshTransactionToClaim(
+                  existing.claim,
+                  freshParent,
+                  categoryNameById
+                )
+              : existing.claim),
+            appliedNote: nextConciseNote ?? existing.rawText,
+            appliedSplits,
+          };
+        } else {
+          if (wasSplit) {
+            await monarch.splitTransaction(
+              existing.claim.monarchTransactionId,
+              []
+            );
+          }
+          const appliedNote = nextConciseNote ?? existing.rawText;
+          const combinedNote = combineNotes(
+            existing.claim.originalNote,
+            appliedNote
+          );
+          const nextTagIds = wasSplit
+            ? Array.from(
+                new Set([
+                  ...existing.claim.originalTagIds,
+                  existing.claim.appliedTagId,
+                ])
+              )
+            : undefined;
+          const updatedTxn = await monarch.updateTransaction(
+            existing.claim.monarchTransactionId,
+            {
+              categoryId: nextCategoryId,
+              notes: combinedNote,
+              ...(nextTagIds !== undefined ? { tagIds: nextTagIds } : {}),
+            }
+          );
+          let categoryNameById: Map<string, string> | undefined;
+          if (nextCategoryId && nextCategoryId !== existing.primaryCategoryId) {
+            const cats = await monarch.getCategories().catch(() => []);
+            categoryNameById = new Map(cats.map((c) => [c.id, c.name]));
+          }
+          const effectiveCategoryId = nextCategoryId ?? updatedTxn.categoryId;
+          const effectiveCategoryName =
+            (effectiveCategoryId
+              ? categoryNameById?.get(effectiveCategoryId)
+              : null) ??
+            (updatedTxn.categoryId === effectiveCategoryId
+              ? (updatedTxn.categoryName ?? null)
+              : null);
+          const refreshedClaim = applyFreshTransactionToClaim(
             existing.claim,
             {
               ...updatedTxn,
@@ -505,22 +766,18 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               categoryName: effectiveCategoryName,
             },
             categoryNameById
-          ),
-          appliedNote,
-        };
+          );
+          delete refreshedClaim.appliedSplits;
+          nextClaim = {
+            ...refreshedClaim,
+            appliedNote,
+          };
+        }
       }
 
       const updated: PurchaseNote = {
-        ...existing,
-        store: nextStore,
-        approximateAmount: nextAmount,
-        purchasedAt: nextPurchasedAt,
-        primaryCategoryId: nextCategoryId,
-        conciseNote: nextConciseNote,
-        status: nextStatus,
-        parseError: nextParseError,
+        ...candidateNote,
         claim: nextClaim,
-        updatedAt: now,
       };
       await repo.save(updated);
       return updated;
@@ -533,6 +790,64 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       const existing = await repo.getById(noteId);
       if (!existing || !existing.claim) {
         throw new Error(`Matched note not found: ${noteId}`);
+      }
+
+      const needsSplitExecution =
+        isSplitParts(existing.parts) &&
+        (!existing.claim.appliedSplits ||
+          existing.claim.appliedSplits.length === 0);
+
+      if (needsSplitExecution) {
+        const fresh = await monarch.getTransaction(
+          existing.claim.monarchTransactionId
+        );
+        if (!fresh) {
+          throw new Error(
+            `Monarch transaction not found: ${existing.claim.monarchTransactionId}`
+          );
+        }
+        if (fresh.pending) {
+          throw new Error(
+            "Wait for this transaction to post before confirming a split."
+          );
+        }
+        const plan = computeSplitPlan({
+          parts: existing.parts,
+          actualAmount: fresh.amount,
+          approximateTotal: existing.approximateAmount,
+        });
+        if (!plan.ok) {
+          throw new Error(plan.reason);
+        }
+
+        const categories = await monarch.getCategories().catch(() => []);
+        const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+        const appliedSplits = await applySplitPlanToParent(
+          existing,
+          fresh,
+          existing.claim,
+          plan.splits,
+          existing.claim.appliedTagId,
+          categoryNameById
+        );
+
+        const updated: PurchaseNote = {
+          ...existing,
+          status: "matched",
+          parseError: null,
+          tieCandidateIds: [],
+          claim: {
+            ...applyFreshTransactionToClaim(
+              existing.claim,
+              fresh,
+              categoryNameById
+            ),
+            appliedSplits,
+          },
+          updatedAt: now,
+        };
+        await repo.save(updated);
+        return updated;
       }
 
       await monarch.updateTransaction(existing.claim.monarchTransactionId, {
@@ -568,6 +883,30 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         throw new Error(`Monarch transaction not found: ${transactionId}`);
       }
 
+      const noteIsSplit = isSplitParts(existing.parts);
+      let plannedSplits: PlannedSplitLine[] | null = null;
+      if (noteIsSplit) {
+        if (target.pending) {
+          throw new Error(
+            "Split notes can only be linked to posted transactions. Wait for this charge to post first."
+          );
+        }
+        if (target.isSplitTransaction) {
+          throw new Error(
+            "This transaction is already part of a split in Monarch."
+          );
+        }
+        const plan = computeSplitPlan({
+          parts: existing.parts,
+          actualAmount: target.amount,
+          approximateTotal: existing.approximateAmount,
+        });
+        if (!plan.ok) {
+          throw new Error(plan.reason);
+        }
+        plannedSplits = plan.splits;
+      }
+
       if (existing.claim) {
         await revertClaim(existing.claim);
       }
@@ -581,6 +920,20 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       const nextExcluded = existing.excludedTransactionIds.filter(
         (id) => id !== transactionId
       );
+
+      if (plannedSplits) {
+        return claimSplitTransaction(
+          existing,
+          target,
+          plannedSplits,
+          tagId,
+          now,
+          {
+            categoryNameById,
+            excludedTransactionIds: nextExcluded,
+          }
+        );
+      }
 
       return claimTransaction(existing, target, tagId, now, {
         needsReviewOverride: false,
@@ -647,9 +1000,14 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       }
 
       const nextClaim = applyFreshTransactionToClaim(latest.claim, fresh);
+      const hasAppliedSplits = Boolean(
+        latest.claim.appliedSplits && latest.claim.appliedSplits.length > 0
+      );
       const updated: PurchaseNote = {
         ...latest,
-        primaryCategoryId: fresh.categoryId,
+        primaryCategoryId: hasAppliedSplits
+          ? latest.primaryCategoryId
+          : fresh.categoryId,
         claim: nextClaim,
         updatedAt: now,
       };
@@ -668,6 +1026,88 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       await repo.delete(noteId);
     },
   };
+}
+
+function pairCreatedSplits(
+  createdChildren: ReadonlyArray<MonarchSplitTransaction>,
+  plannedSplits: ReadonlyArray<PlannedSplitLine>
+): Array<{ child: MonarchSplitTransaction; planned: PlannedSplitLine }> {
+  const remainingPlanned = plannedSplits.map((planned, idx) => ({
+    planned,
+    idx,
+    used: false,
+  }));
+
+  return createdChildren.map((child, idx) => {
+    const childCents = Math.round(child.amount * 100);
+    const exactMatch = remainingPlanned.find(
+      (entry) =>
+        !entry.used &&
+        entry.planned.categoryId === child.categoryId &&
+        Math.round(entry.planned.amount * 100) === childCents
+    );
+    if (exactMatch) {
+      exactMatch.used = true;
+      return { child, planned: exactMatch.planned };
+    }
+    const fallback =
+      remainingPlanned.find((entry) => !entry.used) ??
+      remainingPlanned[idx] ??
+      remainingPlanned[0]!;
+    fallback.used = true;
+    return { child, planned: fallback.planned };
+  });
+}
+
+function derivePrimaryCategoryId(
+  parts: ReadonlyArray<ParsedPurchasePart>,
+  approximateAmount: number | null
+): string | null {
+  if (parts.length === 0) {
+    return null;
+  }
+  const hasAnyPct = parts.some(
+    (p) => typeof p.percentage === "number" && p.percentage > 0
+  );
+  if (hasAnyPct) {
+    const usedPct = parts.reduce(
+      (sum, p) => sum + (typeof p.percentage === "number" ? p.percentage : 0),
+      0
+    );
+    const remCount = parts.filter((p) => p.percentage == null).length;
+    const remEach = remCount > 0 ? Math.max(0, (100 - usedPct) / remCount) : 0;
+    let best = parts[0]!;
+    let bestShare = best.percentage ?? remEach;
+    for (const part of parts.slice(1)) {
+      const share = part.percentage ?? remEach;
+      if (share > bestShare) {
+        best = part;
+        bestShare = share;
+      }
+    }
+    return best.categoryId;
+  }
+
+  const fixedSum = parts.reduce(
+    (sum, p) => sum + (p.amount !== null ? p.amount : 0),
+    0
+  );
+  const remCount = parts.filter((p) => p.amount === null).length;
+  const impliedRemEach =
+    remCount > 0 && approximateAmount !== null && approximateAmount > fixedSum
+      ? (approximateAmount - fixedSum) / remCount
+      : -1;
+
+  let best = parts[0]!;
+  let bestAmt = best.amount ?? impliedRemEach;
+  for (const part of parts.slice(1)) {
+    const eff = part.amount ?? impliedRemEach;
+    if (eff > bestAmt) {
+      best = part;
+      bestAmt = eff;
+    }
+  }
+  return best.categoryId;
 }
 
 function applyFreshTransactionToClaim(

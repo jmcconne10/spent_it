@@ -881,4 +881,384 @@ describe("SyncService", () => {
     expect(linked.status).toBe("matched");
     expect(linked.claim?.monarchTransactionId).toBe("txn-joe-amz");
   });
+
+  it("waits for a pending charge to post before splitting, then writes per-part notes and person tags to every split child", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-walmart-1",
+          date: "2026-12-06",
+          amount: -104.37,
+          pending: true,
+          merchantName: "WALMART SUPERCENTER",
+          categoryId: "cat-groceries",
+          notes: "Bank memo",
+          tags: [{ id: "tag-existing", name: "Household", color: "#999" }],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 100,
+          purchasedAt: "2026-12-06",
+          parts: [
+            {
+              categoryId: "cat-clothing",
+              amount: 40,
+              description: "Kids clothing",
+            },
+            {
+              categoryId: "cat-groceries",
+              amount: null,
+              description: "Weekly groceries",
+            },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Clothing ($40) and groceries",
+        },
+      }),
+      [{ id: "tag-existing", name: "Household", color: "#999" }]
+    );
+
+    await repo.createRawNote({
+      id: "note-split-1",
+      rawText:
+        "I spent about $100 at Walmart and I want $40 to go to clothing and the rest to grocery",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+
+    // While pending, split note must NOT match or split yet
+    const r1 = await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(r1.matchedCount).toBe(0);
+    expect(monarch.splitCalls).toHaveLength(0);
+    expect((await repo.getById("note-split-1"))?.status).toBe(
+      "parsed_pending_match"
+    );
+
+    // Once posted, next sync claims and splits into exact -$40.00 and -$64.37
+    monarch.transactions.get("txn-walmart-1")!.pending = false;
+    const r2 = await sync.runSync({ now: "2026-12-07T12:00:00Z" });
+    expect(r2.matchedCount).toBe(1);
+    expect(monarch.splitCalls).toHaveLength(1);
+    expect(monarch.splitCalls[0]).toEqual({
+      transactionId: "txn-walmart-1",
+      splits: [
+        {
+          merchantName: "WALMART SUPERCENTER",
+          amount: -40,
+          categoryId: "cat-clothing",
+        },
+        {
+          merchantName: "WALMART SUPERCENTER",
+          amount: -64.37,
+          categoryId: "cat-groceries",
+        },
+      ],
+    });
+
+    const saved = (await repo.getById("note-split-1"))!;
+    expect(saved.status).toBe("matched");
+    expect(saved.claim?.appliedSplits).toHaveLength(2);
+    expect(saved.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
+      -40, -64.37,
+    ]);
+
+    // Every split child has its own appended note + existing tags + Robin's note tag
+    const child1 = monarch.transactions.get(
+      saved.claim!.appliedSplits![0]!.monarchTransactionId
+    )!;
+    const child2 = monarch.transactions.get(
+      saved.claim!.appliedSplits![1]!.monarchTransactionId
+    )!;
+    expect(child1.notes).toBe("Bank memo\nKids clothing");
+    expect(child2.notes).toBe("Bank memo\nWeekly groceries");
+    expect(child1.tags.map((t) => t.name)).toEqual([
+      "Household",
+      "Robin's note",
+    ]);
+    expect(child2.tags.map((t) => t.name)).toEqual([
+      "Household",
+      "Robin's note",
+    ]);
+  });
+
+  it("marks split note as needs_review without touching Monarch when fixed amount exceeds actual total and no spoken total was given", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-walmart-small",
+          date: "2026-12-06",
+          amount: -35.0,
+          pending: false,
+          merchantName: "WALMART",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: null,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-clothing", amount: 40, description: "Clothing" },
+            {
+              categoryId: "cat-groceries",
+              amount: null,
+              description: "Groceries",
+            },
+          ],
+          primaryCategoryId: "cat-clothing",
+          conciseNote: "Clothing and groceries",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-oversplit",
+      rawText: "Walmart $40 clothing and the rest groceries",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+
+    const res = await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(res.matchedCount).toBe(0);
+    expect(monarch.splitCalls).toHaveLength(0);
+    expect(monarch.updateCalls).toHaveLength(0);
+    const saved = (await repo.getById("note-oversplit"))!;
+    expect(saved.status).toBe("needs_review");
+    expect(saved.parseError).toContain("exceed");
+  });
+
+  it("defers splitting on a tie until confirmTie is called", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-w1",
+          date: "2026-12-06",
+          amount: -102.0,
+          pending: false,
+          merchantName: "WALMART",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+        {
+          id: "txn-w2",
+          date: "2026-12-06",
+          amount: -102.5,
+          pending: false,
+          merchantName: "WALMART",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 102,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-clothing", amount: 40, description: "Clothing" },
+            {
+              categoryId: "cat-groceries",
+              amount: null,
+              description: "Groceries",
+            },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Clothing and groceries",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-split-tie",
+      rawText: "Spent $102 at Walmart, $40 clothing rest groceries",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+
+    const res = await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(res.tieCount).toBe(1);
+    expect(monarch.splitCalls).toHaveLength(0);
+
+    const tied = (await repo.getById("note-split-tie"))!;
+    expect(tied.status).toBe("matched_tie");
+    expect(tied.claim?.appliedSplits).toBeUndefined();
+
+    const confirmed = await sync.confirmTie("note-split-tie", "2026-12-06T12:10:00Z");
+    expect(confirmed.status).toBe("matched");
+    expect(monarch.splitCalls).toHaveLength(1);
+    expect(confirmed.claim?.appliedSplits).toHaveLength(2);
+    expect(confirmed.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
+      -40, -62,
+    ]);
+  });
+
+  it("un-splits and restores original Monarch fields on both unlinkTransaction and deleteNote", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-w-revert",
+          date: "2026-12-06",
+          amount: -100.0,
+          pending: false,
+          merchantName: "WALMART",
+          categoryId: "cat-sporting",
+          notes: "Original memo",
+          tags: [{ id: "tag-orig", name: "OriginalTag", color: "#111" }],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "gemini",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 100,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-clothing", amount: 40, description: "Clothing" },
+            {
+              categoryId: "cat-groceries",
+              amount: null,
+              description: "Groceries",
+            },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Clothing and groceries",
+        },
+      }),
+      [{ id: "tag-orig", name: "OriginalTag", color: "#111" }]
+    );
+
+    await repo.createRawNote({
+      id: "note-split-unlink",
+      rawText: "Walmart $100, $40 clothing rest groceries",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(monarch.splitCalls).toHaveLength(1);
+
+    // Unlink un-splits and restores parent
+    const unlinked = await sync.unlinkTransaction("note-split-unlink");
+    expect(unlinked.status).toBe("parsed_pending_match");
+    expect(unlinked.claim).toBeNull();
+    expect(monarch.splitCalls.at(-1)).toEqual({
+      transactionId: "txn-w-revert",
+      splits: [],
+    });
+    const restoredAfterUnlink = monarch.transactions.get("txn-w-revert")!;
+    expect(restoredAfterUnlink.categoryId).toBe("cat-sporting");
+    expect(restoredAfterUnlink.notes).toBe("Original memo");
+    expect(restoredAfterUnlink.tags.map((t) => t.id)).toEqual(["tag-orig"]);
+
+    // Re-link manually, then deleteNote should also un-split and restore parent
+    await sync.linkTransaction("note-split-unlink", "txn-w-revert");
+    expect((await repo.getById("note-split-unlink"))?.claim?.appliedSplits).toHaveLength(2);
+
+    await sync.deleteNote("note-split-unlink");
+    expect(await repo.getById("note-split-unlink")).toBeNull();
+    expect(monarch.splitCalls.at(-1)).toEqual({
+      transactionId: "txn-w-revert",
+      splits: [],
+    });
+    const restoredAfterDelete = monarch.transactions.get("txn-w-revert")!;
+    expect(restoredAfterDelete.categoryId).toBe("cat-sporting");
+    expect(restoredAfterDelete.notes).toBe("Original memo");
+    expect(restoredAfterDelete.tags.map((t) => t.id)).toEqual(["tag-orig"]);
+  });
+
+  it("updates Monarch splits when editing parts, converting single -> split, and collapsing split -> single", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-edit-split",
+          date: "2026-12-06",
+          amount: -100.0,
+          pending: false,
+          merchantName: "WALMART",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 100,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-groceries", amount: 100, description: "Groceries" },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Groceries",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-convert",
+      rawText: "Walmart $100 groceries",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect(monarch.splitCalls).toHaveLength(0);
+
+    // 1. Convert matched single note -> split via editNote
+    const nowSplit = await sync.editNote("note-convert", {
+      parts: [
+        { categoryId: "cat-clothing", amount: 30, description: "Shirt" },
+        { categoryId: "cat-groceries", amount: null, description: "Food" },
+      ],
+    });
+    expect(monarch.splitCalls).toHaveLength(1);
+    expect(nowSplit.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
+      -30, -70,
+    ]);
+
+    // 2. Edit split amounts -> re-splits in Monarch
+    const editedSplit = await sync.editNote("note-convert", {
+      parts: [
+        { categoryId: "cat-clothing", amount: 45, description: "Jacket" },
+        { categoryId: "cat-groceries", amount: null, description: "Groceries" },
+      ],
+    });
+    expect(monarch.splitCalls).toHaveLength(2);
+    expect(editedSplit.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
+      -45, -55,
+    ]);
+
+    // 3. Collapse split -> single note -> un-splits in Monarch and updates parent
+    const backToSingle = await sync.editNote("note-convert", {
+      parts: [
+        { categoryId: "cat-groceries", amount: 100, description: "All groceries" },
+      ],
+      primaryCategoryId: "cat-groceries",
+      conciseNote: "All groceries",
+    });
+    expect(monarch.splitCalls).toHaveLength(3);
+    expect(monarch.splitCalls[2]).toEqual({
+      transactionId: "txn-edit-split",
+      splits: [],
+    });
+    expect(backToSingle.claim?.appliedSplits).toBeUndefined();
+    const parent = monarch.transactions.get("txn-edit-split")!;
+    expect(parent.categoryId).toBe("cat-groceries");
+    expect(parent.notes).toBe("All groceries");
+  });
 });

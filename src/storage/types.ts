@@ -8,6 +8,14 @@ export type NoteStatus =
   | "never_matched"
   | "needs_review";
 
+export interface AppliedSplitSnapshot {
+  monarchTransactionId: string;
+  categoryId: string;
+  categoryName: string | null;
+  amount: number;
+  appliedNote: string;
+}
+
 export interface PreClaimSnapshot {
   monarchTransactionId: string;
   originalCategoryId: string | null;
@@ -24,6 +32,7 @@ export interface PreClaimSnapshot {
   matchedCategoryId?: string | null;
   matchedCategoryName?: string | null;
   matchedPending?: boolean;
+  appliedSplits?: AppliedSplitSnapshot[];
 }
 
 export interface PurchaseNote {
