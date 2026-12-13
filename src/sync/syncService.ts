@@ -9,6 +9,7 @@ import {
 import {
   computeSplitPlan,
   isSplitParts,
+  selectPrimaryPart,
   type PlannedSplitLine,
 } from "../matcher/splitMath.ts";
 import {
@@ -134,7 +135,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     baseClaim: PreClaimSnapshot,
     planSplits: ReadonlyArray<PlannedSplitLine>,
     tagId: string,
-    categoryNameById?: Map<string, string>
+    categoryNameById?: Map<string, string>,
+    rollbackOnChildFailure = true
   ): Promise<AppliedSplitSnapshot[]> {
     const merchantName = parentTxn.merchantName || note.store || "Purchase";
     const createdChildren = await monarch.splitTransaction(
@@ -152,29 +154,38 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     );
     const appliedSplits: AppliedSplitSnapshot[] = [];
 
-    for (const { child, planned } of paired) {
-      const categoryName =
-        categoryNameById?.get(planned.categoryId) ?? child.categoryName ?? null;
-      const partLabel =
-        planned.description.trim() ||
-        categoryName ||
-        note.conciseNote ||
-        note.rawText;
-      const childNote = combineNotes(baseClaim.originalNote, partLabel);
+    try {
+      for (const { child, planned } of paired) {
+        const categoryName =
+          categoryNameById?.get(planned.categoryId) ??
+          child.categoryName ??
+          null;
+        const partLabel =
+          planned.description.trim() ||
+          categoryName ||
+          note.conciseNote ||
+          note.rawText;
+        const childNote = combineNotes(baseClaim.originalNote, partLabel);
 
-      await monarch.updateTransaction(child.id, {
-        notes: childNote,
-        tagIds: nextTagIds,
-        needsReview: false,
-      });
+        await monarch.updateTransaction(child.id, {
+          notes: childNote,
+          tagIds: nextTagIds,
+          needsReview: false,
+        });
 
-      appliedSplits.push({
-        monarchTransactionId: child.id,
-        categoryId: planned.categoryId,
-        categoryName,
-        amount: child.amount,
-        appliedNote: partLabel,
-      });
+        appliedSplits.push({
+          monarchTransactionId: child.id,
+          categoryId: planned.categoryId,
+          categoryName,
+          amount: child.amount,
+          appliedNote: partLabel,
+        });
+      }
+    } catch (err) {
+      if (rollbackOnChildFailure) {
+        await monarch.splitTransaction(parentTxn.id, []).catch(() => {});
+      }
+      throw err;
     }
 
     return appliedSplits;
@@ -465,10 +476,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               !fresh ||
               hasPersonNoteTag(fresh) ||
               fresh.isSplitTransaction ||
+              fresh.hasSplitTransactions ||
               (noteIsSplit && fresh.pending)
             ) {
               log(
-                `Skipped "${candidate.merchantName}" on re-fetch (tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}, split=${fresh?.isSplitTransaction ?? false}, pending=${fresh?.pending ?? false}).`,
+                `Skipped "${candidate.merchantName}" on re-fetch (tagged=${fresh ? hasPersonNoteTag(fresh) : "missing"}, split=${fresh?.isSplitTransaction || fresh?.hasSplitTransactions || false}, pending=${fresh?.pending ?? false}).`,
                 "warn"
               );
               continue;
@@ -627,7 +639,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       const nextCategoryId =
         updates.primaryCategoryId ??
         (updates.parts
-          ? derivePrimaryCategoryId(nextParts, nextAmount)
+          ? (selectPrimaryPart(nextParts, nextAmount)?.categoryId ?? null)
           : existing.primaryCategoryId);
       const nextConciseNote = updates.conciseNote ?? existing.conciseNote;
 
@@ -663,7 +675,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
           const freshParent = await monarch.getTransaction(
             existing.claim.monarchTransactionId
           );
-          if (freshParent?.pending || existing.claim.matchedPending) {
+          const isPendingNow = freshParent
+            ? freshParent.pending
+            : Boolean(existing.claim.matchedPending);
+          if (isPendingNow) {
             throw new Error(
               "Wait for this transaction to post before splitting it in Monarch."
             );
@@ -704,7 +719,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             existing.claim,
             plan.splits,
             existing.claim.appliedTagId,
-            categoryNameById
+            categoryNameById,
+            !wasSplit
           );
           nextClaim = {
             ...(freshParent
@@ -811,6 +827,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             "Wait for this transaction to post before confirming a split."
           );
         }
+        if (fresh.isSplitTransaction || fresh.hasSplitTransactions) {
+          throw new Error(
+            "This transaction is already split in Monarch."
+          );
+        }
         const plan = computeSplitPlan({
           parts: existing.parts,
           actualAmount: fresh.amount,
@@ -891,7 +912,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
             "Split notes can only be linked to posted transactions. Wait for this charge to post first."
           );
         }
-        if (target.isSplitTransaction) {
+        if (target.isSplitTransaction || target.hasSplitTransactions) {
           throw new Error(
             "This transaction is already part of a split in Monarch."
           );
@@ -1057,57 +1078,6 @@ function pairCreatedSplits(
     fallback.used = true;
     return { child, planned: fallback.planned };
   });
-}
-
-function derivePrimaryCategoryId(
-  parts: ReadonlyArray<ParsedPurchasePart>,
-  approximateAmount: number | null
-): string | null {
-  if (parts.length === 0) {
-    return null;
-  }
-  const hasAnyPct = parts.some(
-    (p) => typeof p.percentage === "number" && p.percentage > 0
-  );
-  if (hasAnyPct) {
-    const usedPct = parts.reduce(
-      (sum, p) => sum + (typeof p.percentage === "number" ? p.percentage : 0),
-      0
-    );
-    const remCount = parts.filter((p) => p.percentage == null).length;
-    const remEach = remCount > 0 ? Math.max(0, (100 - usedPct) / remCount) : 0;
-    let best = parts[0]!;
-    let bestShare = best.percentage ?? remEach;
-    for (const part of parts.slice(1)) {
-      const share = part.percentage ?? remEach;
-      if (share > bestShare) {
-        best = part;
-        bestShare = share;
-      }
-    }
-    return best.categoryId;
-  }
-
-  const fixedSum = parts.reduce(
-    (sum, p) => sum + (p.amount !== null ? p.amount : 0),
-    0
-  );
-  const remCount = parts.filter((p) => p.amount === null).length;
-  const impliedRemEach =
-    remCount > 0 && approximateAmount !== null && approximateAmount > fixedSum
-      ? (approximateAmount - fixedSum) / remCount
-      : -1;
-
-  let best = parts[0]!;
-  let bestAmt = best.amount ?? impliedRemEach;
-  for (const part of parts.slice(1)) {
-    const eff = part.amount ?? impliedRemEach;
-    if (eff > bestAmt) {
-      best = part;
-      bestAmt = eff;
-    }
-  }
-  return best.categoryId;
 }
 
 function applyFreshTransactionToClaim(

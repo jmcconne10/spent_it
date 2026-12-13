@@ -276,24 +276,34 @@ export function EntryDetailScreen({
     setSplitCategorySearch("");
   }
 
+  function handleExitSplitMode() {
+    const firstWithCategory = splitRows.find((r) => r.categoryId.trim());
+    if (firstWithCategory) {
+      userEditedCategoryRef.current = true;
+      setCategoryId(firstWithCategory.categoryId);
+    }
+    setSplitRows([]);
+    setSplitMode(false);
+    setActiveSplitRowKey(null);
+  }
+
   function handleRemoveSplitRow(key: string) {
-    setSplitRows((prev) => {
-      const remaining = prev.filter((row) => row.key !== key);
-      if (remaining.length < 2) {
-        const survivor = remaining[0];
-        if (survivor?.categoryId) {
-          userEditedCategoryRef.current = true;
-          setCategoryId(survivor.categoryId);
-        }
-        setSplitMode(false);
-        setActiveSplitRowKey(null);
-        return [];
+    const remaining = splitRows.filter((row) => row.key !== key);
+    if (remaining.length < 2) {
+      const survivor = remaining[0];
+      if (survivor?.categoryId) {
+        userEditedCategoryRef.current = true;
+        setCategoryId(survivor.categoryId);
       }
-      if (activeSplitRowKey === key) {
-        setActiveSplitRowKey(null);
-      }
-      return remaining;
-    });
+      setSplitRows([]);
+      setSplitMode(false);
+      setActiveSplitRowKey(null);
+      return;
+    }
+    setSplitRows(remaining);
+    if (activeSplitRowKey === key) {
+      setActiveSplitRowKey(null);
+    }
   }
 
   function handleConfirmUnlink() {
@@ -701,11 +711,21 @@ export function EntryDetailScreen({
           <Text style={styles.label}>
             {splitMode ? "Split Breakdown" : "Category"}
           </Text>
-          {!splitMode ? (
-            <Pressable style={styles.splitActionBtn} onPress={handleEnterSplitMode}>
+          {splitMode ? (
+            <Pressable
+              style={styles.splitActionBtn}
+              onPress={handleExitSplitMode}
+            >
+              <Text style={styles.splitActionBtnText}>Use single category</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={styles.splitActionBtn}
+              onPress={handleEnterSplitMode}
+            >
               <Text style={styles.splitActionBtnText}>+ Split</Text>
             </Pressable>
-          ) : null}
+          )}
         </View>
 
         {splitMode ? (

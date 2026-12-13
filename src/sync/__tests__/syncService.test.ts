@@ -92,7 +92,12 @@ function createFakeMonarch(
       },
       async getTransaction(id: string) {
         const t = transactions.get(id);
-        return t ? { ...t, tags: [...t.tags] } : null;
+        if (!t) return null;
+        return {
+          ...t,
+          tags: [...t.tags],
+          ...(splitParentIds.has(id) ? { hasSplitTransactions: true } : {}),
+        };
       },
       async updateTransaction(id: string, updates: UpdateTransactionParams) {
         updateCalls.push({ id, updates });
@@ -1260,5 +1265,70 @@ describe("SyncService", () => {
     const parent = monarch.transactions.get("txn-edit-split")!;
     expect(parent.categoryId).toBe("cat-groceries");
     expect(parent.notes).toBe("All groceries");
+  });
+
+  it("allows converting a note matched while pending into a split once the live Monarch transaction has posted", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-pending-then-posted",
+          date: "2026-12-06",
+          amount: -100.0,
+          pending: true,
+          merchantName: "WALMART",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Walmart",
+          approximateAmount: 100,
+          purchasedAt: "2026-12-06",
+          parts: [
+            { categoryId: "cat-groceries", amount: 100, description: "Groceries" },
+          ],
+          primaryCategoryId: "cat-groceries",
+          conciseNote: "Groceries",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-pend-to-split",
+      rawText: "Walmart $100 groceries",
+      capturedAt: "2026-12-06T12:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-06T12:05:00Z" });
+    expect((await repo.getById("note-pend-to-split"))?.claim?.matchedPending).toBe(
+      true
+    );
+
+    // Still pending -> converting to split must be rejected
+    await expect(
+      sync.editNote("note-pend-to-split", {
+        parts: [
+          { categoryId: "cat-clothing", amount: 40, description: "Clothing" },
+          { categoryId: "cat-groceries", amount: null, description: "Groceries" },
+        ],
+      })
+    ).rejects.toThrow("post");
+
+    // Once posted live in Monarch (even while local matchedPending is still stale true), editNote succeeds!
+    monarch.transactions.get("txn-pending-then-posted")!.pending = false;
+    const split = await sync.editNote("note-pend-to-split", {
+      parts: [
+        { categoryId: "cat-clothing", amount: 40, description: "Clothing" },
+        { categoryId: "cat-groceries", amount: null, description: "Groceries" },
+      ],
+    });
+    expect(split.claim?.matchedPending).toBe(false);
+    expect(split.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
+      -40, -60,
+    ]);
   });
 });

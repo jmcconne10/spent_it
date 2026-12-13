@@ -100,8 +100,9 @@ export function parseSplitDraft(
     const description = row.description.trim();
 
     if (row.mode === "amount") {
-      const parsed = Number.parseFloat(row.valueText.trim());
-      if (!row.valueText.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      const trimmed = row.valueText.trim();
+      const parsed = /^\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+      if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) {
         return {
           ok: false,
           error: `Enter a positive dollar amount for split line ${lineNum}.`,
@@ -113,13 +114,9 @@ export function parseSplitDraft(
         description,
       });
     } else if (row.mode === "percentage") {
-      const parsed = Number.parseFloat(row.valueText.trim());
-      if (
-        !row.valueText.trim() ||
-        !Number.isFinite(parsed) ||
-        parsed <= 0 ||
-        parsed > 100
-      ) {
+      const trimmed = row.valueText.trim();
+      const parsed = /^\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+      if (!trimmed || !Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
         return {
           ok: false,
           error: `Enter a percentage between 1 and 100 for split line ${lineNum}.`,

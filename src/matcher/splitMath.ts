@@ -50,9 +50,66 @@ export function isSplitParts(
 }
 
 /**
+ * Selects the primary part (largest share by percentage, fixed amount, or
+ * implied remainder against `approximateAmount`) for summary/primary category display.
+ */
+export function selectPrimaryPart(
+  parts: ReadonlyArray<ParsedPurchasePart>,
+  approximateAmount: number | null
+): ParsedPurchasePart | null {
+  if (parts.length === 0) {
+    return null;
+  }
+
+  const hasAnyPct = parts.some(hasPositivePercentage);
+  if (hasAnyPct) {
+    const usedPct = parts.reduce(
+      (sum, p) => sum + (hasPositivePercentage(p) ? p.percentage! : 0),
+      0
+    );
+    const remCount = parts.filter((p) => !hasPositivePercentage(p)).length;
+    const remEach = remCount > 0 ? Math.max(0, (100 - usedPct) / remCount) : 0;
+    let primary = parts[0]!;
+    let highest = hasPositivePercentage(primary) ? primary.percentage! : remEach;
+    for (const part of parts.slice(1)) {
+      const share = hasPositivePercentage(part) ? part.percentage! : remEach;
+      if (share > highest) {
+        primary = part;
+        highest = share;
+      }
+    }
+    return primary;
+  }
+
+  const fixedSum = parts.reduce(
+    (sum, p) => sum + (hasPositiveAmount(p) ? p.amount! : 0),
+    0
+  );
+  const remCount = parts.filter((p) => !hasPositiveAmount(p)).length;
+  const impliedRemEach =
+    remCount > 0 && approximateAmount !== null && approximateAmount > fixedSum
+      ? (approximateAmount - fixedSum) / remCount
+      : -1;
+
+  let primary = parts[0]!;
+  let highestAmount = hasPositiveAmount(primary)
+    ? primary.amount!
+    : impliedRemEach;
+
+  for (const part of parts.slice(1)) {
+    const effective = hasPositiveAmount(part) ? part.amount! : impliedRemEach;
+    if (effective > highestAmount) {
+      primary = part;
+      highestAmount = effective;
+    }
+  }
+  return primary;
+}
+
+/**
  * Allocates `totalCents` across positive `weights` so every share is >= 1 cent
- * and the sum equals `totalCents` exactly, placing any rounding residual on the
- * largest share.
+ * and the sum equals `totalCents` exactly, placing rounding adjustments on the
+ * largest shares without ever dropping any share below 1 cent.
  */
 function allocateByWeights(
   totalCents: number,
@@ -71,20 +128,50 @@ function allocateByWeights(
   const rawCents = weights.map((w) => (w / weightSum) * totalCents);
   const rounded = rawCents.map((val) => Math.max(1, Math.round(val)));
 
-  let largestIdx = 0;
-  for (let i = 1; i < weights.length; i++) {
-    if (weights[i]! > weights[largestIdx]!) {
-      largestIdx = i;
+  const orderByWeightDesc = weights
+    .map((w, idx) => ({ w, idx }))
+    .sort((a, b) => b.w - a.w)
+    .map((entry) => entry.idx);
+
+  let diff = totalCents - rounded.reduce((sum, c) => sum + c, 0);
+  if (diff > 0) {
+    rounded[orderByWeightDesc[0]!] = rounded[orderByWeightDesc[0]!]! + diff;
+  } else if (diff < 0) {
+    let cursor = 0;
+    while (diff < 0) {
+      let adjusted = false;
+      for (let i = 0; i < orderByWeightDesc.length && diff < 0; i++) {
+        const idx = orderByWeightDesc[(cursor + i) % orderByWeightDesc.length]!;
+        if (rounded[idx]! > 1) {
+          rounded[idx] = rounded[idx]! - 1;
+          diff += 1;
+          adjusted = true;
+        }
+      }
+      cursor += 1;
+      if (!adjusted) {
+        return null;
+      }
     }
   }
-
-  const diff = totalCents - rounded.reduce((sum, c) => sum + c, 0);
-  rounded[largestIdx] = rounded[largestIdx]! + diff;
 
   if (rounded.some((c) => c <= 0)) {
     return null;
   }
   return rounded;
+}
+
+function distributeRemainderCents(
+  centsByPart: number[],
+  remIndices: ReadonlyArray<number>,
+  remainingCents: number
+): void {
+  const remEach = Math.floor(remainingCents / remIndices.length);
+  let remLeftover = remainingCents - remEach * remIndices.length;
+  for (const idx of remIndices) {
+    centsByPart[idx] = remEach + (remLeftover > 0 ? 1 : 0);
+    if (remLeftover > 0) remLeftover--;
+  }
 }
 
 function buildResult(
@@ -154,6 +241,14 @@ export function computeSplitPlan(
         };
       }
 
+      if (remIndices.length === 0 && (pctSum < 99 || pctSum > 101)) {
+        return {
+          ok: false,
+          reason:
+            "Split percentages must add up to 100% (or set one line to Rest).",
+        };
+      }
+
       const weights = new Array<number>(parts.length).fill(0);
       if (remIndices.length === 0) {
         for (const i of pctIndices) {
@@ -215,12 +310,7 @@ export function computeSplitPlan(
       };
     }
 
-    const remEach = Math.floor(remainingCents / remIndices.length);
-    let remLeftover = remainingCents - remEach * remIndices.length;
-    for (const idx of remIndices) {
-      centsByPart[idx] = remEach + (remLeftover > 0 ? 1 : 0);
-      if (remLeftover > 0) remLeftover--;
-    }
+    distributeRemainderCents(centsByPart, remIndices, remainingCents);
 
     for (let i = 1; i < centsByPart.length; i++) {
       if (centsByPart[i]! > centsByPart[largestIdx]!) {
@@ -271,12 +361,7 @@ export function computeSplitPlan(
     for (const i of fixedIndices) {
       centsByPart[i] = Math.round(parts[i]!.amount! * 100);
     }
-    const remEach = Math.floor(remainingCents / remIndices.length);
-    let remLeftover = remainingCents - remEach * remIndices.length;
-    for (const i of remIndices) {
-      centsByPart[i] = remEach + (remLeftover > 0 ? 1 : 0);
-      if (remLeftover > 0) remLeftover--;
-    }
+    distributeRemainderCents(centsByPart, remIndices, remainingCents);
     return buildResult(parts, centsByPart, sign);
   }
 

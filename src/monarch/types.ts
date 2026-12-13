@@ -62,6 +62,7 @@ export interface MonarchTransaction {
   tags: MonarchTag[];
   needsReview: boolean;
   isSplitTransaction?: boolean;
+  hasSplitTransactions?: boolean;
 }
 
 export interface GetTransactionsParams {

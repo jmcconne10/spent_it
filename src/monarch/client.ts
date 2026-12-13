@@ -142,6 +142,7 @@ const GET_TRANSACTION_QUERY = `
   query GetTransactionDrawer($id: UUID!, $redirectPosted: Boolean) {
     getTransaction(id: $id, redirectPosted: $redirectPosted) {
       ${TRANSACTION_FIELDS}
+      hasSplitTransactions
     }
   }
 `;
@@ -215,6 +216,7 @@ interface RawMonarchTransaction {
   notes?: string | null;
   needsReview?: boolean | null;
   isSplitTransaction?: boolean | null;
+  hasSplitTransactions?: boolean | null;
   account?: { id?: string; displayName?: string | null } | null;
   merchant?: { id?: string; name?: string | null } | null;
   category?: {
@@ -656,6 +658,7 @@ function normalizeTransaction(raw: RawMonarchTransaction): MonarchTransaction {
     })),
     needsReview: raw.needsReview ?? false,
     ...(raw.isSplitTransaction ? { isSplitTransaction: true } : {}),
+    ...(raw.hasSplitTransactions ? { hasSplitTransactions: true } : {}),
   };
 }
 

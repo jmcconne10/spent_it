@@ -181,4 +181,42 @@ describe("computeSplitPlan", () => {
 
     expect(result.ok).toBe(false);
   });
+
+  it("rejects all-percentage splits that do not sum close to 100%", () => {
+    const under = computeSplitPlan({
+      parts: [
+        { categoryId: "c1", amount: null, percentage: 30, description: "A" },
+        { categoryId: "c2", amount: null, percentage: 30, description: "B" },
+      ],
+      actualAmount: -100.0,
+    });
+    expect(under.ok).toBe(false);
+
+    const over = computeSplitPlan({
+      parts: [
+        { categoryId: "c1", amount: null, percentage: 80, description: "A" },
+        { categoryId: "c2", amount: null, percentage: 40, description: "B" },
+      ],
+      actualAmount: -100.0,
+    });
+    expect(over.ok).toBe(false);
+  });
+
+  it("handles skewed small-cent proportional allocations without dropping any share below 1 cent", () => {
+    const result = computeSplitPlan({
+      parts: [
+        { categoryId: "c1", amount: 2, description: "A" },
+        { categoryId: "c2", amount: 2, description: "B" },
+        { categoryId: "c3", amount: 0.1, description: "C" },
+        { categoryId: "c4", amount: 0.1, description: "D" },
+        { categoryId: "c5", amount: 0.1, description: "E" },
+      ],
+      actualAmount: -0.05,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.splits.map((s) => s.amount)).toEqual([
+      -0.01, -0.01, -0.01, -0.01, -0.01,
+    ]);
+  });
 });

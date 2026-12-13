@@ -121,5 +121,23 @@ describe("splitDraft", () => {
       },
     ]);
     expect(invalidPct.ok).toBe(false);
+
+    const trailingJunk = parseSplitDraft([
+      {
+        key: "r1",
+        categoryId: "cat-cloth",
+        mode: "amount",
+        valueText: "40abc",
+        description: "Clothing",
+      },
+      {
+        key: "r2",
+        categoryId: "cat-groc",
+        mode: "rest",
+        valueText: "",
+        description: "Groceries",
+      },
+    ]);
+    expect(trailingJunk.ok).toBe(false);
   });
 });
