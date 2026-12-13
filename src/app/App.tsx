@@ -79,6 +79,7 @@ type OverlayScreen =
 export function App() {
   const [runtime, setRuntime] = useState<AppRuntime | null>(null);
   const realRuntimeRef = useRef<AppRuntime | null>(null);
+  const activeRuntimeRef = useRef<AppRuntime | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [startingDemo, setStartingDemo] = useState(false);
   const [authView, setAuthView] = useState<"welcome" | "login">("welcome");
@@ -234,6 +235,10 @@ export function App() {
         ? cachedRecap
         : null;
 
+    if (activeRuntimeRef.current && activeRuntimeRef.current !== rt) {
+      return;
+    }
+
     setTodayIsoDate(localDate);
     setAllNotes(allNotes);
     setSections(nextSections);
@@ -281,11 +286,16 @@ export function App() {
 
   const runFullSync = useCallback(
     async (rt: AppRuntime, client: MonarchClient) => {
+      if (activeRuntimeRef.current && activeRuntimeRef.current !== rt) {
+        return;
+      }
       setRefreshing(true);
       try {
         await rt.drainSiriInbox();
+        if (activeRuntimeRef.current !== rt) return;
         const sync = rt.createSync(client);
         const result = await sync.runSync();
+        if (activeRuntimeRef.current !== rt) return;
         setAuthExpired(result.isAuthError);
 
         if (result.ok) {
@@ -301,6 +311,7 @@ export function App() {
                 return null;
               }),
             ]);
+            if (activeRuntimeRef.current !== rt) return;
             setUserEmail(me.email);
             setDefaultTagName(`${me.firstName}'s note`);
             setCategories(cats);
@@ -310,11 +321,15 @@ export function App() {
           } catch {
             // Keep existing cached metadata on transient follow-up fetch errors.
           }
+          if (activeRuntimeRef.current !== rt) return;
           await refreshClearMonthFromMonarch(rt, client);
         }
+        if (activeRuntimeRef.current !== rt) return;
         await reloadLocalState(rt);
       } finally {
-        setRefreshing(false);
+        if (!activeRuntimeRef.current || activeRuntimeRef.current === rt) {
+          setRefreshing(false);
+        }
       }
     },
     [refreshClearMonthFromMonarch, reloadLocalState]
@@ -440,6 +455,7 @@ export function App() {
         createSync: () => demo.sync,
         drainSiriInbox: async () => 0,
       };
+      activeRuntimeRef.current = demoAppRuntime;
       setDemoMode(true);
       setRuntime(demoAppRuntime);
       setMonarch(demo.monarch);
@@ -456,33 +472,44 @@ export function App() {
     }
   }, [runFullSync, startingDemo]);
 
+  const resetToSignedOutView = useCallback(
+    async (targetRt: AppRuntime, clearToken: boolean) => {
+      if (accountSyncTimerRef.current) {
+        clearTimeout(accountSyncTimerRef.current);
+        accountSyncTimerRef.current = null;
+      }
+      if (clearToken) {
+        await targetRt.sessionStore.clearToken();
+      }
+      const freshClient = await targetRt.createMonarch();
+      activeRuntimeRef.current = targetRt;
+      setDemoMode(false);
+      setRuntime(targetRt);
+      setToken(null);
+      setMonarch(freshClient);
+      setAccounts([]);
+      setCategories([]);
+      setUserEmail(null);
+      setDefaultTagName(null);
+      setAuthExpired(false);
+      setActiveTab("home");
+      setOverlay(null);
+      setSelectedNote(null);
+      setOpenSwipeId(null);
+      setAuthView("login");
+      setTransactionFilter({ status: "all", category: null, query: "" });
+      await reloadLocalState(targetRt);
+    },
+    [reloadLocalState]
+  );
+
   const exitDemoMode = useCallback(async () => {
     const realRt = realRuntimeRef.current;
     if (!realRt) {
       return;
     }
-    if (accountSyncTimerRef.current) {
-      clearTimeout(accountSyncTimerRef.current);
-      accountSyncTimerRef.current = null;
-    }
-    const freshClient = await realRt.createMonarch();
-    setDemoMode(false);
-    setRuntime(realRt);
-    setToken(null);
-    setMonarch(freshClient);
-    setAccounts([]);
-    setCategories([]);
-    setUserEmail(null);
-    setDefaultTagName(null);
-    setAuthExpired(false);
-    setActiveTab("home");
-    setOverlay(null);
-    setSelectedNote(null);
-    setOpenSwipeId(null);
-    setAuthView("login");
-    setTransactionFilter({ status: "all", category: null, query: "" });
-    await reloadLocalState(realRt);
-  }, [reloadLocalState]);
+    await resetToSignedOutView(realRt, false);
+  }, [resetToSignedOutView]);
 
   // Initial startup
   useEffect(() => {
@@ -490,6 +517,7 @@ export function App() {
     getAppRuntime().then(async (rt) => {
       if (!active) return;
       realRuntimeRef.current = rt;
+      activeRuntimeRef.current = rt;
       setRuntime(rt);
       await registerBackgroundSync().catch(() => {});
 
@@ -784,19 +812,7 @@ export function App() {
                       await exitDemoMode();
                       return;
                     }
-                    await runtime.sessionStore.clearToken();
-                    const freshClient = await runtime.createMonarch();
-                    setToken(null);
-                    setMonarch(freshClient);
-                    setAccounts([]);
-                    setActiveTab("home");
-                    setOverlay(null);
-                    setAuthView("login");
-                    setTransactionFilter({
-                      status: "all",
-                      category: null,
-                      query: "",
-                    });
+                    await resetToSignedOutView(runtime, true);
                   }}
                 />
               ) : (
@@ -842,12 +858,7 @@ export function App() {
                   onViewAllTransactions={() => setActiveTab("transactions")}
                   onOpenMonarch={() => void openMonarchApp(Linking)}
                   onReLogin={async () => {
-                    await runtime.sessionStore.clearToken();
-                    const freshClient = await runtime.createMonarch();
-                    setToken(null);
-                    setMonarch(freshClient);
-                    setAccounts([]);
-                    setAuthExpired(false);
+                    await resetToSignedOutView(runtime, true);
                   }}
                 />
               )}

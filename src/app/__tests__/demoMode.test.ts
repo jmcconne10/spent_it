@@ -73,5 +73,55 @@ describe("demoMode", () => {
       expect(single.purchase.approximateAmount).toBe(18);
       expect(single.purchase.primaryCategoryId).toBe("demo-cat-dining");
     }
+
+    // Supports comma before "rest" (matching WelcomeScreen example)
+    const commaSplit = parseDemoNote({
+      rawText: "Walmart $100, $40 clothing, rest groceries",
+      capturedAt: "2026-12-13T15:00:00Z",
+      categories,
+      baseCategoryGuide: "",
+    });
+    expect(commaSplit.status).toBe("parsed");
+    if (commaSplit.status === "parsed") {
+      expect(commaSplit.purchase.parts).toHaveLength(2);
+      expect(commaSplit.purchase.parts[0]?.amount).toBe(40);
+      expect(commaSplit.purchase.parts[1]?.amount).toBeNull();
+    }
+
+    // Word-boundary keyword match: "vacation" or "education" must not match "cat" -> Pets
+    const noCatFalsePositive = parseDemoNote({
+      rawText: "Spent $25 at Bookstore for education supplies",
+      capturedAt: "2026-12-13T15:00:00Z",
+      categories: [
+        ...categories,
+        { id: "demo-cat-pets", name: "Pets", groupName: "Home" },
+        { id: "demo-cat-shopping", name: "Shopping", groupName: "Shopping" },
+      ],
+      baseCategoryGuide: "",
+    });
+    expect(noCatFalsePositive.status).toBe("parsed");
+    if (noCatFalsePositive.status === "parsed") {
+      expect(noCatFalsePositive.purchase.primaryCategoryId).not.toBe(
+        "demo-cat-pets"
+      );
+    }
+  });
+
+  it("filters Demo Mode getTransactions by startDate/endDate and keeps seeded dates in the current month on day 1", async () => {
+    const dayOne = new Date("2026-12-01T12:00:00Z");
+    const demo = await createDemoRuntime(dayOne);
+
+    const decTxns = await demo.monarch.getTransactions({
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+    });
+    expect(decTxns.length).toBeGreaterThanOrEqual(5);
+    expect(decTxns.every((t) => t.date.startsWith("2026-12-"))).toBe(true);
+
+    const novTxns = await demo.monarch.getTransactions({
+      startDate: "2026-11-01",
+      endDate: "2026-11-30",
+    });
+    expect(novTxns).toEqual([]);
   });
 });

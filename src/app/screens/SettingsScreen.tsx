@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { DEFAULT_BASE_CATEGORY_GUIDE } from "../../assets/defaultCategoryGuide.ts";
 import {
   formatAccountDisplayName,
   partitionVisibleAccounts,
@@ -285,9 +286,17 @@ export function SettingsScreen({
                   setStatusMessage("Paste a Gemini API key first.");
                   return;
                 }
-                await onSaveGeminiApiKey(trimmed);
-                setGeminiKeyInput("");
-                setStatusMessage("Gemini API key saved to Keychain.");
+                try {
+                  await onSaveGeminiApiKey(trimmed);
+                  setGeminiKeyInput("");
+                  setStatusMessage("Gemini API key saved to Keychain.");
+                } catch (err) {
+                  setStatusMessage(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not save Gemini API key."
+                  );
+                }
               }}
             >
               <Text style={styles.primaryButtonText}>Save Key</Text>
@@ -296,9 +305,17 @@ export function SettingsScreen({
               <Pressable
                 style={[styles.secondaryButton, styles.flexButton]}
                 onPress={async () => {
-                  await onSaveGeminiApiKey(null);
-                  setGeminiKeyInput("");
-                  setStatusMessage("Gemini API key removed.");
+                  try {
+                    await onSaveGeminiApiKey(null);
+                    setGeminiKeyInput("");
+                    setStatusMessage("Gemini API key removed.");
+                  } catch (err) {
+                    setStatusMessage(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not remove Gemini API key."
+                    );
+                  }
                 }}
               >
                 <Text style={styles.secondaryButtonText}>Remove Key</Text>
@@ -630,9 +647,10 @@ export function SettingsScreen({
                       style: "destructive",
                       onPress: () => {
                         void onResetBaseGuide()
-                          .then(() =>
-                            setStatusMessage("Reset to starter category guide.")
-                          )
+                          .then(() => {
+                            setGuideDraft(DEFAULT_BASE_CATEGORY_GUIDE);
+                            setStatusMessage("Reset to starter category guide.");
+                          })
                           .catch((err) =>
                             setStatusMessage(
                               err instanceof Error

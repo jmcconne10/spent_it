@@ -111,15 +111,46 @@ const DEMO_ACCOUNTS: MonarchAccount[] = [
 
 const CATEGORY_KEYWORDS: Array<{ keywords: string[]; categoryName: string }> = [
   {
-    keywords: ["grocer", "food", "produce", "milk", "snack", "pantry", "trader joe", "kroger", "aldi"],
+    keywords: [
+      "grocer",
+      "food",
+      "produce",
+      "milk",
+      "snack",
+      "pantry",
+      "trader joe",
+      "kroger",
+      "aldi",
+    ],
     categoryName: "Groceries",
   },
   {
-    keywords: ["cloth", "shirt", "shoe", "jacket", "jeans", "pants", "dress", "apparel"],
+    keywords: [
+      "cloth",
+      "shirt",
+      "shoe",
+      "jacket",
+      "jeans",
+      "pants",
+      "dress",
+      "apparel",
+    ],
     categoryName: "Clothing",
   },
   {
-    keywords: ["lunch", "dinner", "breakfast", "coffee", "chipotle", "starbucks", "restaurant", "pizza", "burger", "taco", "cafe"],
+    keywords: [
+      "lunch",
+      "dinner",
+      "breakfast",
+      "coffee",
+      "chipotle",
+      "starbucks",
+      "restaurant",
+      "pizza",
+      "burger",
+      "taco",
+      "cafe",
+    ],
     categoryName: "Restaurants & Bars",
   },
   {
@@ -127,11 +158,20 @@ const CATEGORY_KEYWORDS: Array<{ keywords: string[]; categoryName: string }> = [
     categoryName: "Gas",
   },
   {
-    keywords: ["home depot", "lowe", "paint", "hardware", "tool", "lumber", "garden"],
+    keywords: [
+      "home depot",
+      "lowe",
+      "paint",
+      "hardware",
+      "tool",
+      "lumber",
+      "garden",
+      "household",
+    ],
     categoryName: "Home Improvement",
   },
   {
-    keywords: ["dog", "cat", "pet", "vet", "chewy"],
+    keywords: ["dog", "cat", "pet", "pets", "vet", "chewy"],
     categoryName: "Pets",
   },
   {
@@ -180,7 +220,16 @@ function findCategoryByKeyword(
   }
 
   for (const entry of CATEGORY_KEYWORDS) {
-    if (entry.keywords.some((kw) => lower.includes(kw))) {
+    if (
+      entry.keywords.some((kw) => {
+        const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        // Short words like "cat", "dog", "pet", "vet", "gas" require full word match;
+        // longer stems like "grocer" / "cloth" match word prefix.
+        const pattern =
+          kw.length <= 3 ? `\\b${escaped}\\b` : `\\b${escaped}`;
+        return new RegExp(pattern, "i").test(lower);
+      })
+    ) {
       const found = categories.find(
         (c) => c.name.toLowerCase() === entry.categoryName.toLowerCase()
       );
@@ -289,9 +338,9 @@ export function parseDemoNote(input: ParseInput): ParseResult {
     };
   }
 
-  // Check for "$X [to/for/in] <cat1> ... the rest [to/for/in] <cat2>" split
+  // Check for "$X [to/for/in] <cat1> [,|and] [the] rest [to/for/in] <cat2>" split
   const restSplitMatch =
-    /\$(\d+(?:\.\d{1,2})?)\s+(?:(?:to|for|in|into|on)\s+)?(?:go\s+to\s+)?([a-z][a-z\s&]{1,28}?)\s+(?:and\s+)?(?:the\s+)?rest\s+(?:(?:to|for|in|into|on)\s+)?([a-z][a-z\s&]{1,28})/i.exec(
+    /\$(\d+(?:\.\d{1,2})?)\s+(?:(?:to|for|in|into|on)\s+)?(?:go\s+to\s+)?([a-z][a-z\s&]{1,28}?)(?:\s*,\s*|\s+and\s+|\s+)(?:the\s+)?rest\s+(?:(?:to|for|in|into|on)\s+)?([a-z][a-z\s&]{1,28})/i.exec(
       text
     );
   if (restSplitMatch?.[1] && restSplitMatch[2] && restSplitMatch[3]) {
@@ -357,9 +406,14 @@ export function parseDemoNote(input: ParseInput): ParseResult {
   };
 }
 
-function isoDateDaysAgo(base: Date, daysAgo: number): string {
-  const d = new Date(base.getTime() - daysAgo * 24 * 60 * 60 * 1000);
-  return getLocalIsoDate(d);
+function isoDateDaysAgoInMonth(base: Date, daysAgo: number): string {
+  const monthPrefix = getLocalIsoDate(base).slice(0, 7);
+  const candidate = new Date(base.getTime() - daysAgo * 24 * 60 * 60 * 1000);
+  const candidateKey = getLocalIsoDate(candidate);
+  if (candidateKey.slice(0, 7) !== monthPrefix) {
+    return `${monthPrefix}-01`;
+  }
+  return candidateKey;
 }
 
 function createMemoryNoteRepository(): NoteRepository {
@@ -498,11 +552,11 @@ function createDemoMonarchClient(now: Date): MonarchClient {
   };
   const tags: MonarchTag[] = [demoTag];
 
-  const today = isoDateDaysAgo(now, 0);
-  const d1 = isoDateDaysAgo(now, 1);
-  const d2 = isoDateDaysAgo(now, 2);
-  const d3 = isoDateDaysAgo(now, 3);
-  const d4 = isoDateDaysAgo(now, 4);
+  const today = isoDateDaysAgoInMonth(now, 0);
+  const d1 = isoDateDaysAgoInMonth(now, 1);
+  const d2 = isoDateDaysAgoInMonth(now, 2);
+  const d3 = isoDateDaysAgoInMonth(now, 3);
+  const d4 = isoDateDaysAgoInMonth(now, 4);
 
   const initialTxns: MonarchTransaction[] = [
     {
@@ -673,9 +727,14 @@ function createDemoMonarchClient(now: Date): MonarchClient {
       tags.push(created);
       return created;
     },
-    async getTransactions() {
+    async getTransactions(params) {
       return Array.from(transactions.values())
-        .filter((t) => !splitParentIds.has(t.id))
+        .filter((t) => {
+          if (splitParentIds.has(t.id)) return false;
+          if (params.startDate && t.date < params.startDate) return false;
+          if (params.endDate && t.date > params.endDate) return false;
+          return true;
+        })
         .map((t) => ({ ...t, tags: [...t.tags] }));
     },
     async getTransaction(id: string) {
@@ -829,8 +888,8 @@ export async function createDemoRuntime(
 
   // Seed sample notes so Demo Mode looks immediately alive on open
   const nowIso = now.toISOString();
-  const d2 = isoDateDaysAgo(now, 2);
-  const d3 = isoDateDaysAgo(now, 3);
+  const d2 = isoDateDaysAgoInMonth(now, 2);
+  const d3 = isoDateDaysAgoInMonth(now, 3);
 
   await repo.save({
     id: "demo-seed-tie",

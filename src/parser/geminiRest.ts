@@ -11,10 +11,12 @@ import { validateParsedPurchase } from "./validator.ts";
 export const DEFAULT_GEMINI_REST_MODEL = "gemini-2.5-flash-lite";
 const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface GeminiRestParserOptions {
   getApiKey: () => Promise<string | null>;
   model?: string;
+  timeoutMs?: number;
   fetch?: typeof fetch;
   onLog?: (message: string, level?: "info" | "warn" | "error") => void;
 }
@@ -27,6 +29,7 @@ export function createGeminiRestNoteParser(
   options: GeminiRestParserOptions
 ): NoteParser {
   const model = options.model ?? DEFAULT_GEMINI_REST_MODEL;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchFn = options.fetch ?? globalThis.fetch;
   const log = options.onLog ?? (() => {});
 
@@ -48,11 +51,14 @@ export function createGeminiRestNoteParser(
       log(`Calling Gemini REST (${model})...`);
 
       let response: Response;
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
       try {
         response = await fetchFn(
           `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent`,
           {
             method: "POST",
+            signal: controller.signal,
             headers: {
               "Content-Type": "application/json",
               "x-goog-api-key": apiKey,
@@ -67,8 +73,15 @@ export function createGeminiRestNoteParser(
           }
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg =
+          err instanceof Error && err.name === "AbortError"
+            ? `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+            : err instanceof Error
+              ? err.message
+              : String(err);
         throw new ParserTransientError(`Network error calling Gemini: ${msg}`);
+      } finally {
+        clearTimeout(timeoutHandle);
       }
 
       const payload = (await response.json().catch(() => null)) as {
@@ -86,7 +99,15 @@ export function createGeminiRestNoteParser(
           response.status === 401 ||
           response.status === 403
         ) {
-          const reason = `Gemini API key error: ${apiMsg}. Check your key in Settings.`;
+          const isKeyError =
+            response.status === 401 ||
+            response.status === 403 ||
+            /\b(api\s*key|key|permission|unauthorized|invalid_argument.*key)\b/i.test(
+              apiMsg
+            );
+          const reason = isKeyError
+            ? `Gemini API key error: ${apiMsg}. Check your key in Settings.`
+            : `Gemini request error: ${apiMsg}`;
           log(reason, "warn");
           return {
             status: "needs_review",

@@ -37,7 +37,7 @@ export function SetupGuideScreen({ onBack }: SetupGuideScreenProps) {
           </View>
           <Text style={styles.hint}>
             Siri will ask &quot;What did you buy?&quot; and save your note
-            instantly without opening the app or asking for Face ID.
+            instantly without opening the app or unlocking your phone.
           </Text>
         </View>
 
