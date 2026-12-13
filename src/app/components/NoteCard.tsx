@@ -40,6 +40,17 @@ export function NoteCard({ note, categoryNameById, onPress }: NoteCardProps) {
   }
   const monarchSubline = monarchSublineParts.join(" • ");
 
+  const appliedSplitSummary =
+    note.claim?.appliedSplits && note.claim.appliedSplits.length > 1
+      ? note.claim.appliedSplits
+          .map((s) => {
+            const cat =
+              s.categoryName ?? categoryNameById.get(s.categoryId) ?? "Split";
+            return `$${Math.abs(s.amount).toFixed(2)} ${cat}`;
+          })
+          .join(" · ")
+      : null;
+
   return (
     <Pressable
       style={[styles.card, isRed && styles.cardRed]}
@@ -54,13 +65,20 @@ export function NoteCard({ note, categoryNameById, onPress }: NoteCardProps) {
       <Text style={styles.noteText} numberOfLines={2}>
         {note.conciseNote ?? note.rawText}
       </Text>
+      {appliedSplitSummary ? (
+        <Text style={styles.splitSummaryLine} numberOfLines={1}>
+          {appliedSplitSummary}
+        </Text>
+      ) : null}
       {monarchSubline ? (
         <Text style={styles.monarchSubline} numberOfLines={1}>
           {monarchSubline}
         </Text>
       ) : null}
       <View style={styles.cardBottom}>
-        <Text style={styles.categoryText}>{categoryName}</Text>
+        <Text style={styles.categoryText} numberOfLines={1}>
+          {categoryName}
+        </Text>
         <View style={[styles.badge, { backgroundColor: badge.bg }]}>
           <Text style={[styles.badgeText, { color: badge.fg }]}>
             {badge.label}
@@ -134,6 +152,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.textSecondary,
   },
+  splitSummaryLine: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.accent,
+  },
   monarchSubline: {
     fontSize: 12,
     fontWeight: "500",
@@ -144,10 +167,12 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginTop: 2,
+    gap: spacing.sm,
   },
   categoryText: {
     fontSize: 13,
     color: colors.textSecondary,
+    flex: 1,
   },
   badge: {
     paddingHorizontal: 10,
