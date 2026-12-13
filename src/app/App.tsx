@@ -7,7 +7,9 @@ import {
   Alert,
   AppState,
   Linking,
+  Pressable,
   StyleSheet,
+  Text,
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -51,6 +53,7 @@ import { BottomTabBar, type AppTab } from "./components/BottomTabBar.tsx";
 import { DeleteConfirmModal } from "./components/DeleteConfirmModal.tsx";
 import { appLog, getAppLogs } from "./debugLog.ts";
 import { computeNextConfirmPreference } from "./deletePreference.ts";
+import { createDemoRuntime } from "./demoMode.ts";
 import { openMonarchApp, openMonarchTransaction } from "./monarchLinks.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
 import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
@@ -59,8 +62,10 @@ import { LockScreen } from "./screens/LockScreen.tsx";
 import { LoginScreen } from "./screens/LoginScreen.tsx";
 import { QuickAddScreen } from "./screens/QuickAddScreen.tsx";
 import { SettingsScreen } from "./screens/SettingsScreen.tsx";
+import { SetupGuideScreen } from "./screens/SetupGuideScreen.tsx";
 import { TransactionsScreen } from "./screens/TransactionsScreen.tsx";
-import { colors } from "./theme.ts";
+import { WelcomeScreen } from "./screens/WelcomeScreen.tsx";
+import { colors, radii, spacing } from "./theme.ts";
 import {
   getStatusBucket,
   type TransactionFilterState,
@@ -68,11 +73,18 @@ import {
 
 type OverlayScreen =
   | { name: "detail"; noteId: string }
-  | { name: "quick_add" };
+  | { name: "quick_add" }
+  | { name: "setup_guide" };
 
 export function App() {
   const [runtime, setRuntime] = useState<AppRuntime | null>(null);
+  const realRuntimeRef = useRef<AppRuntime | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
+  const [authView, setAuthView] = useState<"welcome" | "login">("welcome");
   const [unlocked, setUnlocked] = useState(false);
+  const [requireAppLock, setRequireAppLock] = useState(true);
+  const [hasGeminiApiKey, setHasGeminiApiKey] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [monarch, setMonarch] = useState<MonarchClient | null>(null);
@@ -179,6 +191,8 @@ export function App() {
       nextOverride,
       nextExcludedAccounts,
       nextConfirmBeforeDelete,
+      nextRequireAppLock,
+      nextGeminiKey,
       engine,
       allNotes,
       nextSettings,
@@ -193,6 +207,8 @@ export function App() {
       rt.sessionStore.getTagNameOverride(),
       rt.sessionStore.getExcludedAccountIds(),
       rt.sessionStore.getConfirmBeforeDelete(),
+      rt.sessionStore.getRequireAppLock(),
+      rt.sessionStore.getGeminiApiKey(),
       rt.parser.getActiveEngine(),
       rt.repo.listAll(),
       rt.motivationStore.getSettings(),
@@ -227,6 +243,8 @@ export function App() {
     excludedAccountIdsRef.current = nextExcludedAccounts;
     setExcludedAccountIds(nextExcludedAccounts);
     setConfirmBeforeDelete(nextConfirmBeforeDelete);
+    setRequireAppLock(nextRequireAppLock);
+    setHasGeminiApiKey(Boolean(nextGeminiKey));
     setActiveEngine(engine);
     setMotivationSettings(nextSettings);
     setClearMonth(cachedClearMonth);
@@ -398,16 +416,94 @@ export function App() {
     [confirmBeforeDelete, executeDeleteNote]
   );
 
+  const enterDemoMode = useCallback(async () => {
+    const realRt = realRuntimeRef.current;
+    if (!realRt || startingDemo) {
+      return;
+    }
+    setStartingDemo(true);
+    try {
+      const demo = await createDemoRuntime();
+      const demoAppRuntime: AppRuntime = {
+        sessionStore: demo.sessionStore,
+        biometrics: realRt.biometrics,
+        repo: demo.repo,
+        motivationStore: demo.motivationStore,
+        feedback: {
+          triggerSuccessHaptic: () => realRt.feedback.triggerSuccessHaptic(),
+          // Never overwrite the real user's Lock Screen / Home Screen widget snapshot from Demo Mode
+          syncWidgetSnapshot: async () => {},
+        },
+        guideStore: demo.guideStore,
+        parser: demo.parser,
+        createMonarch: async () => demo.monarch,
+        createSync: () => demo.sync,
+        drainSiriInbox: async () => 0,
+      };
+      setDemoMode(true);
+      setRuntime(demoAppRuntime);
+      setMonarch(demo.monarch);
+      setToken("demo-token");
+      setAuthExpired(false);
+      setActiveTab("home");
+      setOverlay(null);
+      setSelectedNote(null);
+      setOpenSwipeId(null);
+      setTransactionFilter({ status: "all", category: null, query: "" });
+      await runFullSync(demoAppRuntime, demo.monarch);
+    } finally {
+      setStartingDemo(false);
+    }
+  }, [runFullSync, startingDemo]);
+
+  const exitDemoMode = useCallback(async () => {
+    const realRt = realRuntimeRef.current;
+    if (!realRt) {
+      return;
+    }
+    if (accountSyncTimerRef.current) {
+      clearTimeout(accountSyncTimerRef.current);
+      accountSyncTimerRef.current = null;
+    }
+    const freshClient = await realRt.createMonarch();
+    setDemoMode(false);
+    setRuntime(realRt);
+    setToken(null);
+    setMonarch(freshClient);
+    setAccounts([]);
+    setCategories([]);
+    setUserEmail(null);
+    setDefaultTagName(null);
+    setAuthExpired(false);
+    setActiveTab("home");
+    setOverlay(null);
+    setSelectedNote(null);
+    setOpenSwipeId(null);
+    setAuthView("login");
+    setTransactionFilter({ status: "all", category: null, query: "" });
+    await reloadLocalState(realRt);
+  }, [reloadLocalState]);
+
   // Initial startup
   useEffect(() => {
     let active = true;
     getAppRuntime().then(async (rt) => {
       if (!active) return;
+      realRuntimeRef.current = rt;
       setRuntime(rt);
       await registerBackgroundSync().catch(() => {});
-      await attemptUnlock(rt);
 
-      const storedToken = await rt.sessionStore.getToken();
+      const [shouldLock, storedToken] = await Promise.all([
+        rt.sessionStore.getRequireAppLock(),
+        rt.sessionStore.getToken(),
+      ]);
+      setRequireAppLock(shouldLock);
+      if (shouldLock && storedToken) {
+        await attemptUnlock(rt);
+      } else {
+        setUnlocked(true);
+      }
+
       const client = await rt.createMonarch(storedToken ?? undefined);
       setToken(storedToken);
       setMonarch(client);
@@ -429,14 +525,14 @@ export function App() {
         appStateRef.current === "inactive";
       appStateRef.current = nextState;
 
-      if (wasBackground && nextState === "active" && runtime) {
+      if (wasBackground && nextState === "active" && runtime && !demoMode) {
         if (monarch && token) {
           void runFullSync(runtime, monarch);
         }
       }
     });
     return () => sub.remove();
-  }, [runtime, monarch, token, runFullSync]);
+  }, [runtime, monarch, token, demoMode, runFullSync]);
 
   if (!runtime || !monarch) {
     return (
@@ -452,23 +548,48 @@ export function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea}>
         <StatusBar style="dark" />
+        {demoMode ? (
+          <View style={styles.demoBanner}>
+            <Text style={styles.demoBannerText}>
+              Demo Mode · Offline Sample Data
+            </Text>
+            <Pressable
+              style={styles.demoBannerBtn}
+              onPress={() => void exitDemoMode()}
+            >
+              <Text style={styles.demoBannerBtnText}>Exit &amp; Sign In</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {!unlocked ? (
           <LockScreen
             errorMessage={unlockError}
             onUnlock={() => void attemptUnlock(runtime)}
           />
         ) : !token ? (
-          <LoginScreen
-            monarch={monarch}
-            onAuthenticated={async (newToken) => {
-              await runtime.sessionStore.setToken(newToken);
-              const authedClient = await runtime.createMonarch(newToken);
-              setToken(newToken);
-              setMonarch(authedClient);
-              setAuthExpired(false);
-              await runFullSync(runtime, authedClient);
-            }}
-          />
+          authView === "welcome" ? (
+            <WelcomeScreen
+              startingDemo={startingDemo}
+              onSignIn={() => setAuthView("login")}
+              onStartDemo={() => void enterDemoMode()}
+            />
+          ) : (
+            <LoginScreen
+              monarch={monarch}
+              onAuthenticated={async (newToken) => {
+                await runtime.sessionStore.setToken(newToken);
+                const authedClient = await runtime.createMonarch(newToken);
+                setToken(newToken);
+                setMonarch(authedClient);
+                setAuthExpired(false);
+                await runFullSync(runtime, authedClient);
+              }}
+              onStartDemo={() => void enterDemoMode()}
+              onBack={() => setAuthView("welcome")}
+            />
+          )
+        ) : overlay?.name === "setup_guide" ? (
+          <SetupGuideScreen onBack={() => setOverlay(null)} />
         ) : overlay?.name === "quick_add" ? (
           <QuickAddScreen
             onSaveRawNote={async (rawText) => {
@@ -573,16 +694,28 @@ export function App() {
                 />
               ) : activeTab === "settings" ? (
                 <SettingsScreen
+                  demoMode={demoMode}
                   userEmail={userEmail}
                   defaultTagName={defaultTagName}
                   tagOverride={tagOverride}
                   activeEngine={activeEngine}
+                  hasGeminiApiKey={hasGeminiApiKey}
+                  requireAppLock={requireAppLock}
                   baseCategoryGuide={baseGuide}
                   logs={getAppLogs()}
                   motivationSettings={motivationSettings}
                   confirmBeforeDelete={confirmBeforeDelete}
                   accounts={accounts}
                   excludedAccountIds={excludedAccountIds}
+                  onSaveGeminiApiKey={async (apiKey) => {
+                    await runtime.sessionStore.setGeminiApiKey(apiKey);
+                    setHasGeminiApiKey(Boolean(apiKey?.trim()));
+                    setActiveEngine(await runtime.parser.getActiveEngine());
+                  }}
+                  onSaveRequireAppLock={async (next) => {
+                    await runtime.sessionStore.setRequireAppLock(next);
+                    setRequireAppLock(next);
+                  }}
                   onSaveConfirmBeforeDelete={async (next) => {
                     await runtime.sessionStore.setConfirmBeforeDelete(next);
                     setConfirmBeforeDelete(next);
@@ -624,6 +757,14 @@ export function App() {
                     await runtime.sessionStore.setTagNameOverride(next);
                     setTagOverride(next);
                   }}
+                  onSaveBaseGuide={async (markdown) => {
+                    await runtime.guideStore.importBaseGuide(markdown);
+                    setBaseGuide(await runtime.guideStore.getBaseGuide());
+                  }}
+                  onResetBaseGuide={async () => {
+                    await runtime.guideStore.resetBaseGuide();
+                    setBaseGuide(await runtime.guideStore.getBaseGuide());
+                  }}
                   onImportBaseGuide={async () => {
                     const picked = await DocumentPicker.getDocumentAsync({
                       type: ["text/markdown", "text/plain", "*/*"],
@@ -637,7 +778,12 @@ export function App() {
                     await runtime.guideStore.importBaseGuide(content);
                     setBaseGuide(await runtime.guideStore.getBaseGuide());
                   }}
+                  onOpenSetupGuide={() => setOverlay({ name: "setup_guide" })}
                   onSignOut={async () => {
+                    if (demoMode) {
+                      await exitDemoMode();
+                      return;
+                    }
                     await runtime.sessionStore.clearToken();
                     const freshClient = await runtime.createMonarch();
                     setToken(null);
@@ -645,6 +791,7 @@ export function App() {
                     setAccounts([]);
                     setActiveTab("home");
                     setOverlay(null);
+                    setAuthView("login");
                     setTransactionFilter({
                       status: "all",
                       category: null,
@@ -765,5 +912,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.background,
+  },
+  demoBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: colors.warningBg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    gap: spacing.sm,
+  },
+  demoBannerText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.warning,
+    flex: 1,
+  },
+  demoBannerBtn: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+  },
+  demoBannerBtnText: {
+    color: colors.accentText,
+    fontSize: 12,
+    fontWeight: "600",
   },
 });

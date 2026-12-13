@@ -11,14 +11,22 @@ import {
 } from "react-native";
 import { resolveMfaCode } from "../../monarch/totp.ts";
 import type { MonarchClient } from "../../monarch/types.ts";
+import { INDEPENDENT_APP_DISCLAIMER } from "../legalLinks.ts";
 import { colors, radii, spacing } from "../theme.ts";
 
 export interface LoginScreenProps {
   monarch: MonarchClient;
   onAuthenticated: (token: string) => Promise<void>;
+  onStartDemo?: () => void;
+  onBack?: () => void;
 }
 
-export function LoginScreen({ monarch, onAuthenticated }: LoginScreenProps) {
+export function LoginScreen({
+  monarch,
+  onAuthenticated,
+  onStartDemo,
+  onBack,
+}: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaMethod, setMfaMethod] = useState<"totp" | "email_otp" | null>(null);
@@ -61,8 +69,8 @@ export function LoginScreen({ monarch, onAuthenticated }: LoginScreenProps) {
       <View style={styles.card}>
         <Text style={styles.title}>Sign in to Monarch</Text>
         <Text style={styles.subtitle}>
-          Sign in with your own Monarch household account. Only your session
-          token is stored in the iOS Keychain.
+          Sign in with your Monarch Money account. Only your session token is
+          stored in the iOS Keychain—your password is never saved.
         </Text>
 
         {!mfaMethod ? (
@@ -133,9 +141,26 @@ export function LoginScreen({ monarch, onAuthenticated }: LoginScreenProps) {
               setError(null);
             }}
           >
-            <Text style={styles.backLinkText}>Back to email & password</Text>
+            <Text style={styles.backLinkText}>Back to email &amp; password</Text>
           </Pressable>
-        ) : null}
+        ) : (
+          <View style={styles.secondaryLinks}>
+            {onStartDemo ? (
+              <Pressable style={styles.demoButton} onPress={onStartDemo}>
+                <Text style={styles.demoButtonText}>
+                  Try Demo Mode (No Account Needed)
+                </Text>
+              </Pressable>
+            ) : null}
+            {onBack ? (
+              <Pressable style={styles.backLink} onPress={onBack}>
+                <Text style={styles.backLinkText}>← Back to Welcome</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+
+        <Text style={styles.disclaimer}>{INDEPENDENT_APP_DISCLAIMER}</Text>
       </View>
     </KeyboardAvoidingView>
   );
@@ -208,5 +233,29 @@ const styles = StyleSheet.create({
   backLinkText: {
     color: colors.accent,
     fontSize: 14,
+  },
+  secondaryLinks: {
+    marginTop: spacing.md,
+    gap: spacing.xs,
+  },
+  demoButton: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    paddingVertical: 11,
+    alignItems: "center",
+    backgroundColor: colors.background,
+  },
+  demoButtonText: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  disclaimer: {
+    marginTop: spacing.md,
+    fontSize: 11,
+    lineHeight: 16,
+    color: colors.textSecondary,
+    textAlign: "center",
   },
 });
