@@ -12,11 +12,11 @@ export function LockScreen({ errorMessage, onUnlock }: LockScreenProps) {
     <View style={styles.container}>
       <Text style={styles.title}>Spent It</Text>
       <Text style={styles.subtitle}>
-        Unlock with Face ID to view your purchase notes.
+        Unlock with Face ID, Touch ID, or Passcode to view your purchase notes.
       </Text>
       {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
       <Pressable style={styles.button} onPress={onUnlock}>
-        <Text style={styles.buttonText}>Unlock with Face ID</Text>
+        <Text style={styles.buttonText}>Unlock Spent It</Text>
       </Pressable>
     </View>
   );
