@@ -3,6 +3,12 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] (Build 6) — 2026-12-12
+
+### Added
+- **Swipe-left to delete cards:** Swiping left on any entry card on **Home** or **Transactions** reveals a red trash-can button (auto-closing any previously open row on sibling swipe, scroll, tap, or tab switch) and reuses `sync.deleteNote` so matched entries cleanly revert Monarch.
+- **Delete confirmation modal & Settings toggle:** Custom iOS-style confirmation dialog explaining Monarch revert when matched, with a checked-by-default **"Show delete confirmation"** checkbox (persisting changes only when Delete succeeds) plus a matching **Settings → App Preferences → Confirm before deleting** switch controlling all deletes across swipe and Entry Detail.
+
 ## [1.0.4] (Build 5) — 2026-12-11
 
 ### Added
