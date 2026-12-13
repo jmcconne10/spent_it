@@ -27,6 +27,7 @@ export const PURCHASE_RESPONSE_SCHEMA = {
         properties: {
           categoryName: { type: "string" },
           amount: { type: "number", nullable: true },
+          percentage: { type: "number", nullable: true },
           description: { type: "string" },
         },
         required: ["categoryName", "description"],

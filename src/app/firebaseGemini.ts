@@ -66,9 +66,10 @@ const firebasePurchaseSchema = Schema.object({
         properties: {
           categoryName: Schema.string(),
           amount: Schema.number({ nullable: true }),
+          percentage: Schema.number({ nullable: true }),
           description: Schema.string(),
         },
-        optionalProperties: ["amount"],
+        optionalProperties: ["amount", "percentage"],
       }),
     }),
     conciseNote: Schema.string(),

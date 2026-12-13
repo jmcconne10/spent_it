@@ -58,8 +58,11 @@ struct GeneratedPurchasePart: Codable {
   @Guide(description: "Exact Monarch category name copied from the Monarch Categories list, e.g. Groceries or Restaurants & Bars")
   var categoryName: String
 
-  @Guide(description: "Optional positive dollar amount for this part, or nil if unstated")
+  @Guide(description: "Optional positive dollar amount for this part, or nil if unstated or remainder")
   var amount: Double?
+
+  @Guide(description: "Optional percentage (0-100) for this part (e.g. 50 for half), or nil if unstated or remainder")
+  var percentage: Double?
 
   @Guide(description: "Short description of what was bought in this part")
   var description: String

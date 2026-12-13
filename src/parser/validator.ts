@@ -111,17 +111,30 @@ export function validateParsedPurchase(
       };
     }
 
+    const partPercentage = parseOptionalPercentage(partObj.percentage);
+    if (partPercentage === "invalid") {
+      return {
+        status: "needs_review",
+        reason: "Purchase part percentage was invalid.",
+        engine,
+      };
+    }
+
     const description =
       typeof partObj.description === "string" ? partObj.description.trim() : "";
 
-    parts.push({
+    const part: ParsedPurchasePart = {
       categoryId,
       amount: partAmount,
       description,
-    });
+    };
+    if (partPercentage !== null) {
+      part.percentage = partPercentage;
+    }
+    parts.push(part);
   }
 
-  const primaryPart = selectPrimaryPart(parts);
+  const primaryPart = selectPrimaryPart(parts, approximateAmount);
   let primaryCategoryId = primaryPart.categoryId;
 
   if (explicitCategory && primaryCategoryId !== explicitCategory.id) {
@@ -199,6 +212,21 @@ function parseOptionalPositiveAmount(value: unknown): number | null | "invalid" 
   return value;
 }
 
+function parseOptionalPercentage(value: unknown): number | null | "invalid" {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > 100
+  ) {
+    return "invalid";
+  }
+  return value;
+}
+
 function parseDateOrFallback(value: unknown, fallback: string): string {
   if (typeof value !== "string") {
     return fallback;
@@ -213,14 +241,50 @@ function parseDateOrFallback(value: unknown, fallback: string): string {
   return trimmed;
 }
 
-function selectPrimaryPart(parts: ParsedPurchasePart[]): ParsedPurchasePart {
+function selectPrimaryPart(
+  parts: ParsedPurchasePart[],
+  approximateAmount: number | null
+): ParsedPurchasePart {
+  const hasAnyPct = parts.some(
+    (p) => typeof p.percentage === "number" && p.percentage > 0
+  );
+  if (hasAnyPct) {
+    const usedPct = parts.reduce(
+      (sum, p) => sum + (typeof p.percentage === "number" ? p.percentage : 0),
+      0
+    );
+    const remCount = parts.filter((p) => p.percentage == null).length;
+    const remEach = remCount > 0 ? Math.max(0, (100 - usedPct) / remCount) : 0;
+    let primary = parts[0]!;
+    let highest = primary.percentage ?? remEach;
+    for (const part of parts.slice(1)) {
+      const share = part.percentage ?? remEach;
+      if (share > highest) {
+        primary = part;
+        highest = share;
+      }
+    }
+    return primary;
+  }
+
+  const fixedSum = parts.reduce(
+    (sum, p) => sum + (p.amount !== null ? p.amount : 0),
+    0
+  );
+  const remCount = parts.filter((p) => p.amount === null).length;
+  const impliedRemEach =
+    remCount > 0 && approximateAmount !== null && approximateAmount > fixedSum
+      ? (approximateAmount - fixedSum) / remCount
+      : -1;
+
   let primary = parts[0]!;
-  let highestAmount = primary.amount ?? -1;
+  let highestAmount = primary.amount ?? impliedRemEach;
 
   for (const part of parts.slice(1)) {
-    if (part.amount !== null && part.amount > highestAmount) {
+    const effective = part.amount ?? impliedRemEach;
+    if (effective > highestAmount) {
       primary = part;
-      highestAmount = part.amount;
+      highestAmount = effective;
     }
   }
   return primary;
