@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -40,7 +40,9 @@ export interface HomeScreenProps {
   monthRecap: MonthRecap | null;
   captureToast: string | null;
   todayIsoDate: string;
+  openSwipeId: string | null;
   deletingNoteId: string | null;
+  onOpenSwipeChange: (noteId: string | null) => void;
   onDismissBanner: (id: string) => void;
   onDismissRecap: (monthKey: string) => void;
   onRefresh: () => void;
@@ -67,7 +69,9 @@ export function HomeScreen({
   monthRecap,
   captureToast,
   todayIsoDate,
+  openSwipeId,
   deletingNoteId,
+  onOpenSwipeChange,
   onDismissBanner,
   onDismissRecap,
   onRefresh,
@@ -78,11 +82,21 @@ export function HomeScreen({
   onOpenMonarch,
   onReLogin,
 }: HomeScreenProps) {
-  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const categoryNameById = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
   );
+
+  const handleSwipeStart = (noteId: string) => {
+    if (openSwipeId && openSwipeId !== noteId) {
+      onOpenSwipeChange(null);
+    }
+  };
+
+  const handleSelectNote = (note: PurchaseNote) => {
+    onOpenSwipeChange(null);
+    onSelectNote(note);
+  };
 
   const hasAnyNotes = totalNotesCount > 0;
   const todayMatched = useMemo(
@@ -133,7 +147,7 @@ export function HomeScreen({
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        onScrollBeginDrag={() => setOpenSwipeId(null)}
+        onScrollBeginDrag={() => onOpenSwipeChange(null)}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
@@ -145,16 +159,11 @@ export function HomeScreen({
             categoryNameById={categoryNameById}
             openSwipeId={openSwipeId}
             deletingNoteId={deletingNoteId}
-            onOpenSwipe={setOpenSwipeId}
-            onCloseSwipe={() => setOpenSwipeId(null)}
-            onSelectNote={(note) => {
-              setOpenSwipeId(null);
-              onSelectNote(note);
-            }}
-            onDeleteNote={(note) => {
-              setOpenSwipeId(null);
-              onDeleteNote(note);
-            }}
+            onSwipeStart={handleSwipeStart}
+            onOpenSwipe={onOpenSwipeChange}
+            onCloseSwipe={() => onOpenSwipeChange(null)}
+            onSelectNote={handleSelectNote}
+            onDeleteNote={onDeleteNote}
           />
         ) : null}
 
@@ -187,16 +196,11 @@ export function HomeScreen({
             categoryNameById={categoryNameById}
             openSwipeId={openSwipeId}
             deletingNoteId={deletingNoteId}
-            onOpenSwipe={setOpenSwipeId}
-            onCloseSwipe={() => setOpenSwipeId(null)}
-            onSelectNote={(note) => {
-              setOpenSwipeId(null);
-              onSelectNote(note);
-            }}
-            onDeleteNote={(note) => {
-              setOpenSwipeId(null);
-              onDeleteNote(note);
-            }}
+            onSwipeStart={handleSwipeStart}
+            onOpenSwipe={onOpenSwipeChange}
+            onCloseSwipe={() => onOpenSwipeChange(null)}
+            onSelectNote={handleSelectNote}
+            onDeleteNote={onDeleteNote}
           />
         ) : null}
 
@@ -207,16 +211,11 @@ export function HomeScreen({
             categoryNameById={categoryNameById}
             openSwipeId={openSwipeId}
             deletingNoteId={deletingNoteId}
-            onOpenSwipe={setOpenSwipeId}
-            onCloseSwipe={() => setOpenSwipeId(null)}
-            onSelectNote={(note) => {
-              setOpenSwipeId(null);
-              onSelectNote(note);
-            }}
-            onDeleteNote={(note) => {
-              setOpenSwipeId(null);
-              onDeleteNote(note);
-            }}
+            onSwipeStart={handleSwipeStart}
+            onOpenSwipe={onOpenSwipeChange}
+            onCloseSwipe={() => onOpenSwipeChange(null)}
+            onSelectNote={handleSelectNote}
+            onDeleteNote={onDeleteNote}
           />
         ) : null}
 
@@ -241,6 +240,7 @@ function SectionBlock({
   categoryNameById,
   openSwipeId,
   deletingNoteId,
+  onSwipeStart,
   onOpenSwipe,
   onCloseSwipe,
   onSelectNote,
@@ -251,6 +251,7 @@ function SectionBlock({
   categoryNameById: ReadonlyMap<string, string>;
   openSwipeId: string | null;
   deletingNoteId: string | null;
+  onSwipeStart: (noteId: string) => void;
   onOpenSwipe: (noteId: string) => void;
   onCloseSwipe: () => void;
   onSelectNote: (note: PurchaseNote) => void;
@@ -266,6 +267,7 @@ function SectionBlock({
           categoryNameById={categoryNameById}
           isOpen={openSwipeId === note.id}
           isDeleting={deletingNoteId === note.id}
+          onSwipeStart={onSwipeStart}
           onOpen={onOpenSwipe}
           onClose={onCloseSwipe}
           onPress={onSelectNote}

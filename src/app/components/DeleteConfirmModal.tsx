@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -24,19 +24,9 @@ export function DeleteConfirmModal({
   onConfirm,
   onCancel,
 }: DeleteConfirmModalProps) {
-  const [keepShowing, setKeepShowing] = useState(true);
-
-  useEffect(() => {
-    if (note) {
-      setKeepShowing(true);
-    }
-  }, [note]);
-
   if (!note) {
     return null;
   }
-
-  const { title, body } = resolveDeleteConfirmationMessage(note);
 
   return (
     <Modal
@@ -49,49 +39,74 @@ export function DeleteConfirmModal({
         }
       }}
     >
-      <View style={styles.backdrop}>
-        <View style={styles.dialog}>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.body}>{body}</Text>
+      <DeleteConfirmDialog
+        key={note.id}
+        note={note}
+        deleting={deleting}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    </Modal>
+  );
+}
 
-          <Pressable
-            style={styles.checkboxRow}
-            disabled={deleting}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: keepShowing }}
-            onPress={() => setKeepShowing((prev) => !prev)}
+function DeleteConfirmDialog({
+  note,
+  deleting,
+  onConfirm,
+  onCancel,
+}: {
+  note: PurchaseNote;
+  deleting: boolean;
+  onConfirm: (keepShowingConfirmation: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [keepShowing, setKeepShowing] = useState(true);
+  const { title, body } = resolveDeleteConfirmationMessage(note);
+
+  return (
+    <View style={styles.backdrop}>
+      <View style={styles.dialog}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.body}>{body}</Text>
+
+        <Pressable
+          style={styles.checkboxRow}
+          disabled={deleting}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: keepShowing }}
+          onPress={() => setKeepShowing((prev) => !prev)}
+        >
+          <View
+            style={[styles.checkbox, keepShowing && styles.checkboxChecked]}
           >
-            <View
-              style={[styles.checkbox, keepShowing && styles.checkboxChecked]}
-            >
-              {keepShowing ? <Text style={styles.checkmark}>✓</Text> : null}
-            </View>
-            <Text style={styles.checkboxLabel}>Show delete confirmation</Text>
-          </Pressable>
-
-          <View style={styles.actions}>
-            <Pressable
-              style={styles.cancelButton}
-              disabled={deleting}
-              onPress={onCancel}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              style={styles.deleteButton}
-              disabled={deleting}
-              onPress={() => onConfirm(keepShowing)}
-            >
-              {deleting ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={styles.deleteText}>Delete</Text>
-              )}
-            </Pressable>
+            {keepShowing ? <Text style={styles.checkmark}>✓</Text> : null}
           </View>
+          <Text style={styles.checkboxLabel}>Show delete confirmation</Text>
+        </Pressable>
+
+        <View style={styles.actions}>
+          <Pressable
+            style={styles.cancelButton}
+            disabled={deleting}
+            onPress={onCancel}
+          >
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            style={styles.deleteButton}
+            disabled={deleting}
+            onPress={() => onConfirm(keepShowing)}
+          >
+            {deleting ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.deleteText}>Delete</Text>
+            )}
+          </Pressable>
         </View>
       </View>
-    </Modal>
+    </View>
   );
 }
 

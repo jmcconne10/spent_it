@@ -46,6 +46,12 @@ describe("deletePreference helpers", () => {
     expect(unmatched.body).toContain("Target");
     expect(unmatched.body.toLowerCase()).not.toContain("revert");
 
+    const unparsed = resolveDeleteConfirmationMessage(
+      makeNote({ store: null, status: "raw_pending_parse" })
+    );
+    expect(unparsed.body).toBe("Delete this purchase note?");
+    expect(unparsed.body).not.toContain('"');
+
     const matched = resolveDeleteConfirmationMessage(
       makeNote({
         status: "matched",

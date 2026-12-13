@@ -20,16 +20,20 @@ export function resolveDeleteConfirmationMessage(note: PurchaseNote): {
   title: string;
   body: string;
 } {
-  const label = note.store ?? note.claim?.matchedMerchantName ?? "this entry";
+  const rawLabel = (note.store ?? note.claim?.matchedMerchantName ?? "").trim();
   if (note.claim) {
     return {
       title: "Delete Entry",
-      body: `Delete "${label}" and revert its linked Monarch transaction back to its original category, note, and tags?`,
+      body: rawLabel
+        ? `Delete "${rawLabel}" and revert its linked Monarch transaction back to its original category, note, and tags?`
+        : "Delete this entry and revert its linked Monarch transaction back to its original category, note, and tags?",
     };
   }
   return {
     title: "Delete Entry",
-    body: `Delete the purchase note for "${label}"?`,
+    body: rawLabel
+      ? `Delete the purchase note for "${rawLabel}"?`
+      : "Delete this purchase note?",
   };
 }
 

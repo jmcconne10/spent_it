@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -21,6 +21,7 @@ export interface SwipeableNoteCardProps {
   categoryNameById: ReadonlyMap<string, string>;
   isOpen: boolean;
   isDeleting?: boolean;
+  onSwipeStart?: (noteId: string) => void;
   onOpen: (noteId: string) => void;
   onClose: () => void;
   onPress: (note: PurchaseNote) => void;
@@ -32,32 +33,43 @@ export function SwipeableNoteCard({
   categoryNameById,
   isOpen,
   isDeleting = false,
+  onSwipeStart,
   onOpen,
   onClose,
   onPress,
   onDeletePress,
 }: SwipeableNoteCardProps) {
   const translateX = useRef(new Animated.Value(0)).current;
+  const dragStartOffsetRef = useRef(0);
   const isOpenRef = useRef(isOpen);
   const isDeletingRef = useRef(isDeleting);
   const noteIdRef = useRef(note.id);
+  const onSwipeStartRef = useRef(onSwipeStart);
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
 
   isOpenRef.current = isOpen;
   isDeletingRef.current = isDeleting;
   noteIdRef.current = note.id;
+  onSwipeStartRef.current = onSwipeStart;
   onOpenRef.current = onOpen;
   onCloseRef.current = onClose;
 
+  const springTo = useCallback(
+    (toValue: number) => {
+      Animated.spring(translateX, {
+        toValue,
+        useNativeDriver: true,
+        bounciness: 0,
+        speed: 20,
+      }).start();
+    },
+    [translateX]
+  );
+
   useEffect(() => {
-    Animated.spring(translateX, {
-      toValue: isOpen ? -SWIPE_ACTION_WIDTH : 0,
-      useNativeDriver: true,
-      bounciness: 0,
-      speed: 20,
-    }).start();
-  }, [isOpen, translateX]);
+    springTo(isOpen ? -SWIPE_ACTION_WIDTH : 0);
+  }, [isOpen, springTo]);
 
   const panResponder = useMemo(
     () =>
@@ -73,14 +85,17 @@ export function SwipeableNoteCard({
           }
           return gestureState.dx < 0 || isOpenRef.current;
         },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: () => {
-          translateX.stopAnimation();
+          onSwipeStartRef.current?.(noteIdRef.current);
+          translateX.stopAnimation((currentValue) => {
+            dragStartOffsetRef.current = currentValue;
+          });
         },
         onPanResponderMove: (_evt, gestureState) => {
-          const base = isOpenRef.current ? -SWIPE_ACTION_WIDTH : 0;
           const clamped = Math.max(
             -SWIPE_ACTION_WIDTH - 12,
-            Math.min(0, base + gestureState.dx)
+            Math.min(0, dragStartOffsetRef.current + gestureState.dx)
           );
           translateX.setValue(clamped);
         },
@@ -95,36 +110,21 @@ export function SwipeableNoteCard({
             if (!isOpenRef.current) {
               onOpenRef.current(noteIdRef.current);
             } else {
-              Animated.spring(translateX, {
-                toValue: -SWIPE_ACTION_WIDTH,
-                useNativeDriver: true,
-                bounciness: 0,
-                speed: 20,
-              }).start();
+              springTo(-SWIPE_ACTION_WIDTH);
             }
           } else {
             if (isOpenRef.current) {
               onCloseRef.current();
             } else {
-              Animated.spring(translateX, {
-                toValue: 0,
-                useNativeDriver: true,
-                bounciness: 0,
-                speed: 20,
-              }).start();
+              springTo(0);
             }
           }
         },
         onPanResponderTerminate: () => {
-          Animated.spring(translateX, {
-            toValue: isOpenRef.current ? -SWIPE_ACTION_WIDTH : 0,
-            useNativeDriver: true,
-            bounciness: 0,
-            speed: 20,
-          }).start();
+          springTo(isOpenRef.current ? -SWIPE_ACTION_WIDTH : 0);
         },
       }),
-    [translateX]
+    [springTo, translateX]
   );
 
   return (
