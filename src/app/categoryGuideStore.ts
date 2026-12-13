@@ -8,6 +8,7 @@ export interface TextFileAdapter {
 export interface CategoryGuideStore {
   getBaseGuide(): Promise<string>;
   importBaseGuide(markdown: string): Promise<void>;
+  resetBaseGuide(): Promise<void>;
 }
 
 export function createCategoryGuideStore(
@@ -28,6 +29,10 @@ export function createCategoryGuideStore(
         throw new Error("Category guide file is empty.");
       }
       await fileAdapter.writeText(markdown);
+    },
+
+    async resetBaseGuide(): Promise<void> {
+      await fileAdapter.writeText("");
     },
   };
 }

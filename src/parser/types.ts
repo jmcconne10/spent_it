@@ -1,6 +1,6 @@
 import type { MonarchCategory } from "../monarch/types.ts";
 
-export type ParserEngine = "apple" | "gemini";
+export type ParserEngine = "apple" | "gemini" | "manual";
 
 export interface ParsedPurchasePart {
   categoryId: string;
