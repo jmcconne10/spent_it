@@ -13,6 +13,8 @@ export interface SessionStore {
   setTagNameOverride(tagName: string | null): Promise<void>;
   getExcludedAccountIds(): Promise<string[]>;
   setExcludedAccountIds(accountIds: ReadonlyArray<string>): Promise<void>;
+  getConfirmBeforeDelete(): Promise<boolean>;
+  setConfirmBeforeDelete(confirm: boolean): Promise<void>;
 }
 
 export interface SessionStoreOptions {
@@ -23,6 +25,7 @@ const KEY_MONARCH_TOKEN = "spent_it.monarch_token";
 const KEY_DEVICE_UUID = "spent_it.device_uuid";
 const KEY_TAG_OVERRIDE = "spent_it.tag_override";
 const KEY_EXCLUDED_ACCOUNT_IDS = "spent_it.excluded_account_ids";
+const KEY_CONFIRM_BEFORE_DELETE = "spent_it.confirm_before_delete";
 
 function normalizeAccountIds(raw: ReadonlyArray<unknown>): string[] {
   return Array.from(
@@ -101,6 +104,18 @@ export function createSessionStore(
       await secureStore.setItem(
         KEY_EXCLUDED_ACCOUNT_IDS,
         JSON.stringify(cleaned)
+      );
+    },
+
+    async getConfirmBeforeDelete(): Promise<boolean> {
+      const raw = await secureStore.getItem(KEY_CONFIRM_BEFORE_DELETE);
+      return raw !== "false";
+    },
+
+    async setConfirmBeforeDelete(confirm: boolean): Promise<void> {
+      await secureStore.setItem(
+        KEY_CONFIRM_BEFORE_DELETE,
+        confirm ? "true" : "false"
       );
     },
   };

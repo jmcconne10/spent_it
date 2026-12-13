@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   Linking,
   StyleSheet,
@@ -47,7 +48,9 @@ import type {
 import { unlockWithBiometrics } from "./authSession.ts";
 import { registerBackgroundSync } from "./backgroundSync.ts";
 import { BottomTabBar, type AppTab } from "./components/BottomTabBar.tsx";
+import { DeleteConfirmModal } from "./components/DeleteConfirmModal.tsx";
 import { appLog, getAppLogs } from "./debugLog.ts";
+import { computeNextConfirmPreference } from "./deletePreference.ts";
 import { openMonarchApp, openMonarchTransaction } from "./monarchLinks.ts";
 import { getAppRuntime, type AppRuntime } from "./runtime.ts";
 import { EntryDetailScreen } from "./screens/EntryDetailScreen.tsx";
@@ -90,6 +93,11 @@ export function App() {
   const [selectedNote, setSelectedNote] = useState<PurchaseNote | null>(null);
   const [accounts, setAccounts] = useState<MonarchAccount[]>([]);
   const [excludedAccountIds, setExcludedAccountIds] = useState<string[]>([]);
+  const [confirmBeforeDelete, setConfirmBeforeDelete] = useState(true);
+  const [pendingDeleteNote, setPendingDeleteNote] =
+    useState<PurchaseNote | null>(null);
+  const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [categories, setCategories] = useState<MonarchCategory[]>([]);
   const [syncMetadata, setSyncMetadata] = useState<SyncMetadata>({
     lastSyncSucceededAt: null,
@@ -123,6 +131,7 @@ export function App() {
   const accountSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const deletingNoteIdRef = useRef<string | null>(null);
 
   const showCaptureToast = useCallback((message: string) => {
     setCaptureToast(message);
@@ -169,6 +178,7 @@ export function App() {
       nextGuide,
       nextOverride,
       nextExcludedAccounts,
+      nextConfirmBeforeDelete,
       engine,
       allNotes,
       nextSettings,
@@ -182,6 +192,7 @@ export function App() {
       rt.guideStore.getBaseGuide(),
       rt.sessionStore.getTagNameOverride(),
       rt.sessionStore.getExcludedAccountIds(),
+      rt.sessionStore.getConfirmBeforeDelete(),
       rt.parser.getActiveEngine(),
       rt.repo.listAll(),
       rt.motivationStore.getSettings(),
@@ -215,6 +226,7 @@ export function App() {
     setTagOverride(nextOverride);
     excludedAccountIdsRef.current = nextExcludedAccounts;
     setExcludedAccountIds(nextExcludedAccounts);
+    setConfirmBeforeDelete(nextConfirmBeforeDelete);
     setActiveEngine(engine);
     setMotivationSettings(nextSettings);
     setClearMonth(cachedClearMonth);
@@ -322,6 +334,68 @@ export function App() {
       });
     },
     []
+  );
+
+  const executeDeleteNote = useCallback(
+    async (
+      rt: AppRuntime,
+      client: MonarchClient,
+      note: PurchaseNote,
+      nextConfirmPref?: boolean
+    ) => {
+      if (deletingNoteIdRef.current) {
+        return;
+      }
+      deletingNoteIdRef.current = note.id;
+      setDeletingNoteId(note.id);
+      try {
+        const sync = rt.createSync(client);
+        await sync.deleteNote(note.id);
+        if (
+          nextConfirmPref !== undefined &&
+          nextConfirmPref !== confirmBeforeDelete
+        ) {
+          await rt.sessionStore.setConfirmBeforeDelete(nextConfirmPref);
+          setConfirmBeforeDelete(nextConfirmPref);
+        }
+        setPendingDeleteNote(null);
+        setOpenSwipeId(null);
+        setSelectedNote((current) =>
+          current && current.id === note.id ? null : current
+        );
+        setOverlay((current) =>
+          current?.name === "detail" && current.noteId === note.id
+            ? null
+            : current
+        );
+        await reloadLocalState(rt);
+      } catch (err) {
+        setPendingDeleteNote(null);
+        setOpenSwipeId(null);
+        Alert.alert(
+          "Delete Failed",
+          err instanceof Error ? err.message : "Could not delete entry."
+        );
+      } finally {
+        deletingNoteIdRef.current = null;
+        setDeletingNoteId(null);
+      }
+    },
+    [confirmBeforeDelete, reloadLocalState]
+  );
+
+  const requestDeleteNote = useCallback(
+    (rt: AppRuntime, client: MonarchClient, note: PurchaseNote) => {
+      if (deletingNoteIdRef.current) {
+        return;
+      }
+      if (confirmBeforeDelete) {
+        setPendingDeleteNote(note);
+        return;
+      }
+      void executeDeleteNote(rt, client, note);
+    },
+    [confirmBeforeDelete, executeDeleteNote]
   );
 
   // Initial startup
@@ -464,11 +538,10 @@ export function App() {
             onOpenMonarchTransaction={(txnId) => {
               void openMonarchTransaction(txnId, Linking);
             }}
-            onDelete={async () => {
-              const sync = runtime.createSync(monarch);
-              await sync.deleteNote(selectedNote.id);
-              await reloadLocalState(runtime);
-            }}
+            deleting={deletingNoteId === selectedNote.id}
+            onRequestDelete={(targetNote) =>
+              requestDeleteNote(runtime, monarch, targetNote)
+            }
             onBack={() => {
               setSelectedNote(null);
               setOverlay(null);
@@ -485,11 +558,17 @@ export function App() {
                   onChangeFilter={setTransactionFilter}
                   refreshing={refreshing}
                   captureToast={captureToast}
+                  openSwipeId={openSwipeId}
+                  deletingNoteId={deletingNoteId}
+                  onOpenSwipeChange={setOpenSwipeId}
                   onRefresh={() => void runFullSync(runtime, monarch)}
                   onSelectNote={(note) => {
                     setSelectedNote(note);
                     setOverlay({ name: "detail", noteId: note.id });
                   }}
+                  onDeleteNote={(targetNote) =>
+                    requestDeleteNote(runtime, monarch, targetNote)
+                  }
                   onQuickAdd={() => setOverlay({ name: "quick_add" })}
                 />
               ) : activeTab === "settings" ? (
@@ -501,8 +580,13 @@ export function App() {
                   baseCategoryGuide={baseGuide}
                   logs={getAppLogs()}
                   motivationSettings={motivationSettings}
+                  confirmBeforeDelete={confirmBeforeDelete}
                   accounts={accounts}
                   excludedAccountIds={excludedAccountIds}
+                  onSaveConfirmBeforeDelete={async (next) => {
+                    await runtime.sessionStore.setConfirmBeforeDelete(next);
+                    setConfirmBeforeDelete(next);
+                  }}
                   onToggleExcludedAccount={async (accountId, enabled) => {
                     const prev = excludedAccountIdsRef.current;
                     const next = enabled
@@ -586,6 +670,9 @@ export function App() {
                   monthRecap={monthRecap}
                   captureToast={captureToast}
                   todayIsoDate={todayIsoDate}
+                  openSwipeId={openSwipeId}
+                  deletingNoteId={deletingNoteId}
+                  onOpenSwipeChange={setOpenSwipeId}
                   onDismissBanner={(id) => {
                     void runtime.motivationStore
                       .dismissBanner(id)
@@ -601,6 +688,9 @@ export function App() {
                     setSelectedNote(note);
                     setOverlay({ name: "detail", noteId: note.id });
                   }}
+                  onDeleteNote={(targetNote) =>
+                    requestDeleteNote(runtime, monarch, targetNote)
+                  }
                   onQuickAdd={() => setOverlay({ name: "quick_add" })}
                   onViewAllTransactions={() => setActiveTab("transactions")}
                   onOpenMonarch={() => void openMonarchApp(Linking)}
@@ -618,10 +708,42 @@ export function App() {
             <BottomTabBar
               activeTab={activeTab}
               needsAttentionCount={sections.needsAttention.length}
-              onSelectTab={setActiveTab}
+              onSelectTab={(tab) => {
+                setOpenSwipeId(null);
+                setActiveTab(tab);
+              }}
             />
           </View>
         )}
+        <DeleteConfirmModal
+          note={pendingDeleteNote}
+          deleting={
+            pendingDeleteNote !== null &&
+            deletingNoteId === pendingDeleteNote.id
+          }
+          onConfirm={(keepShowingConfirmation) => {
+            if (!pendingDeleteNote || deletingNoteIdRef.current) {
+              return;
+            }
+            const nextPref = computeNextConfirmPreference(
+              confirmBeforeDelete,
+              keepShowingConfirmation,
+              "confirm"
+            );
+            void executeDeleteNote(
+              runtime,
+              monarch,
+              pendingDeleteNote,
+              nextPref
+            );
+          }}
+          onCancel={() => {
+            if (!deletingNoteIdRef.current) {
+              setPendingDeleteNote(null);
+              setOpenSwipeId(null);
+            }
+          }}
+        />
       </SafeAreaView>
     </SafeAreaProvider>
   );

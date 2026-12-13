@@ -35,7 +35,8 @@ export interface EntryDetailScreenProps {
   onUnlinkTransaction: () => Promise<void>;
   onRefreshMatched: () => Promise<void>;
   onOpenMonarchTransaction: (transactionId: string) => void;
-  onDelete: () => Promise<void>;
+  deleting?: boolean;
+  onRequestDelete: (note: PurchaseNote) => void;
   onBack: () => void;
 }
 
@@ -52,7 +53,8 @@ export function EntryDetailScreen({
   onUnlinkTransaction,
   onRefreshMatched,
   onOpenMonarchTransaction,
-  onDelete,
+  deleting = false,
+  onRequestDelete,
   onBack,
 }: EntryDetailScreenProps) {
   const [store, setStore] = useState(note.store ?? "");
@@ -220,33 +222,6 @@ export function EntryDetailScreen({
     } finally {
       setSaving(false);
     }
-  }
-
-  function handleConfirmDelete() {
-    Alert.alert(
-      "Delete Entry",
-      note.claim
-        ? "This will delete the note and revert the linked Monarch transaction back to its pre-claim category, note, and tags."
-        : "Delete this purchase note?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            setSaving(true);
-            onDelete()
-              .then(onBack)
-              .catch((err) =>
-                setError(
-                  err instanceof Error ? err.message : "Delete failed."
-                )
-              )
-              .finally(() => setSaving(false));
-          },
-        },
-      ]
-    );
   }
 
   const excludedAccountSet = useMemo(
@@ -695,10 +670,12 @@ export function EntryDetailScreen({
 
         <Pressable
           style={styles.deleteButton}
-          disabled={saving}
-          onPress={handleConfirmDelete}
+          disabled={saving || deleting}
+          onPress={() => onRequestDelete(note)}
         >
-          <Text style={styles.deleteButtonText}>Delete Entry</Text>
+          <Text style={styles.deleteButtonText}>
+            {deleting ? "Deleting…" : "Delete Entry"}
+          </Text>
         </Pressable>
       </ScrollView>
     </View>
