@@ -3,6 +3,20 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] (Build 8) — 2026-12-13
+
+Public App Store readiness release.
+
+### Added
+- **Bring Your Own Gemini API Key (BYOK) & Manual Fallback:** Replaces Firebase AI Logic / App Check with free on-device Apple Intelligence by default plus an optional user-provided Google AI Studio Gemini API key in **Settings → AI Parsing** (stored in iOS Keychain, calling `generativelanguage.googleapis.com` directly with a 20s timeout), and clean manual Entry Detail fallback when no AI parser is configured.
+- **Offline Demo Mode:** Adds **Try Demo Mode (Offline)** on Welcome and Sign-In with realistic current-month sample Monarch accounts, categories, posted/pending transactions, a tie, and a deterministic local parser (supporting splits), plus a persistent **Demo Mode · Exit & Sign In** banner that tears down cleanly without touching real local notes, Keychain, or widgets.
+- **Welcome Screen, Disclaimer & In-App Setup Guide:** Adds a first-run **Welcome** screen, independent-app disclaimers on Welcome, Sign In, and Settings, and an in-app **Siri, Lock Screen & Widgets** setup guide accessible from Settings.
+- **Inline Base Category Guide Editor & Optional App Lock:** Makes the Base Category Guide editable directly in Settings (with **Save Guide**, **Reset Default**, and **Import (.md)**), adds **Settings → App Preferences → Require App Lock** (default ON) with generic Face ID / Touch ID / Passcode wording, and adds clear green `✓ Saved` confirmation flashes + tap opacity on Settings save buttons.
+- **Legal & Support Docs:** Adds ready-to-host [docs/privacy-policy.md](docs/privacy-policy.md) and [docs/support.md](docs/support.md) linked from **Settings → About & Legal**.
+
+### Changed
+- **Generalized for public users:** Removed personal names, local venues, and two-spouse-only wording from the bundled category guide, Settings, Login, Lock Screen, and Widgets; updated split notes waiting on a posted charge to show **`Waiting to post (split)`**; collapsed sync logs under **Settings → Troubleshooting & Logs**; and removed all `@react-native-firebase/*` native dependencies.
+
 ## [1.0.6] (Build 7) — 2026-12-13
 
 ### Added
