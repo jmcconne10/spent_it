@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -108,6 +108,29 @@ export function SettingsScreen({
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [showOtherAccounts, setShowOtherAccounts] = useState(false);
+  const [savedFlash, setSavedFlash] = useState<
+    "gemini" | "goals" | "tag" | "guide" | null
+  >(null);
+  const savedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flashSaved = (key: "gemini" | "goals" | "tag" | "guide") => {
+    setSavedFlash(key);
+    if (savedFlashTimerRef.current) {
+      clearTimeout(savedFlashTimerRef.current);
+    }
+    savedFlashTimerRef.current = setTimeout(() => {
+      setSavedFlash(null);
+      savedFlashTimerRef.current = null;
+    }, 1800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (savedFlashTimerRef.current) {
+        clearTimeout(savedFlashTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setGuideDraft(baseCategoryGuide);
@@ -182,6 +205,7 @@ export function SettingsScreen({
       minEligibleAmount: nextMin,
     });
     setStatusMessage("Clear Month preferences saved.");
+    flashSaved("goals");
   };
 
   const handleAddExcludedMerchant = async () => {
@@ -279,7 +303,12 @@ export function SettingsScreen({
           />
           <View style={styles.buttonRow}>
             <Pressable
-              style={[styles.primaryButton, styles.flexButton]}
+              style={({ pressed }) => [
+                styles.primaryButton,
+                styles.flexButton,
+                savedFlash === "gemini" && styles.savedButton,
+                pressed && styles.buttonPressed,
+              ]}
               onPress={async () => {
                 const trimmed = geminiKeyInput.trim();
                 if (!trimmed) {
@@ -290,6 +319,7 @@ export function SettingsScreen({
                   await onSaveGeminiApiKey(trimmed);
                   setGeminiKeyInput("");
                   setStatusMessage("Gemini API key saved to Keychain.");
+                  flashSaved("gemini");
                 } catch (err) {
                   setStatusMessage(
                     err instanceof Error
@@ -299,7 +329,9 @@ export function SettingsScreen({
                 }
               }}
             >
-              <Text style={styles.primaryButtonText}>Save Key</Text>
+              <Text style={styles.primaryButtonText}>
+                {savedFlash === "gemini" ? "✓ Saved" : "Save Key"}
+              </Text>
             </Pressable>
             {hasGeminiApiKey ? (
               <Pressable
@@ -539,10 +571,21 @@ export function SettingsScreen({
             </View>
           </View>
           <Pressable
-            style={styles.secondaryButton}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              savedFlash === "goals" && styles.savedButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => void handleSaveThresholds()}
           >
-            <Text style={styles.secondaryButtonText}>Save Ring Goals</Text>
+            <Text
+              style={[
+                styles.secondaryButtonText,
+                savedFlash === "goals" && styles.primaryButtonText,
+              ]}
+            >
+              {savedFlash === "goals" ? "✓ Saved" : "Save Ring Goals"}
+            </Text>
           </Pressable>
 
           <Text style={styles.subLabel}>Excluded merchants (never count)</Text>
@@ -592,13 +635,20 @@ export function SettingsScreen({
             placeholderTextColor={colors.textSecondary}
           />
           <Pressable
-            style={styles.primaryButton}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              savedFlash === "tag" && styles.savedButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={async () => {
               await onSaveTagOverride(tagInput.trim() || null);
               setStatusMessage("Tag preference saved.");
+              flashSaved("tag");
             }}
           >
-            <Text style={styles.primaryButtonText}>Save Tag Preference</Text>
+            <Text style={styles.primaryButtonText}>
+              {savedFlash === "tag" ? "✓ Saved" : "Save Tag Preference"}
+            </Text>
           </Pressable>
         </View>
 
@@ -619,12 +669,18 @@ export function SettingsScreen({
           />
           <View style={styles.buttonRow}>
             <Pressable
-              style={[styles.primaryButton, styles.flexButton]}
+              style={({ pressed }) => [
+                styles.primaryButton,
+                styles.flexButton,
+                savedFlash === "guide" && styles.savedButton,
+                pressed && styles.buttonPressed,
+              ]}
               onPress={async () => {
                 setStatusMessage(null);
                 try {
                   await onSaveBaseGuide(guideDraft);
                   setStatusMessage("Base category guide saved.");
+                  flashSaved("guide");
                 } catch (err) {
                   setStatusMessage(
                     err instanceof Error ? err.message : "Could not save guide."
@@ -632,7 +688,9 @@ export function SettingsScreen({
                 }
               }}
             >
-              <Text style={styles.primaryButtonText}>Save Guide</Text>
+              <Text style={styles.primaryButtonText}>
+                {savedFlash === "guide" ? "✓ Saved" : "Save Guide"}
+              </Text>
             </Pressable>
             <Pressable
               style={[styles.secondaryButton, styles.flexButton]}
@@ -1049,6 +1107,13 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     alignItems: "center",
     marginTop: spacing.xs,
+  },
+  savedButton: {
+    backgroundColor: colors.success,
+    borderColor: colors.success,
+  },
+  buttonPressed: {
+    opacity: 0.72,
   },
   primaryButtonText: {
     color: colors.accentText,
