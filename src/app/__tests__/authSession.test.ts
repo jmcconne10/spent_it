@@ -74,6 +74,24 @@ describe("createSessionStore", () => {
     await store.setConfirmBeforeDelete(true);
     expect(await store.getConfirmBeforeDelete()).toBe(true);
   });
+
+  it("persists and clears an optional Gemini API key and defaults requireAppLock to true", async () => {
+    const store = createSessionStore(createMemorySecureStore());
+    expect(await store.getGeminiApiKey()).toBeNull();
+    expect(await store.getRequireAppLock()).toBe(true);
+
+    await store.setGeminiApiKey("  AIzaSyTestKey123  ");
+    expect(await store.getGeminiApiKey()).toBe("AIzaSyTestKey123");
+
+    await store.setGeminiApiKey("   ");
+    expect(await store.getGeminiApiKey()).toBeNull();
+
+    await store.setRequireAppLock(false);
+    expect(await store.getRequireAppLock()).toBe(false);
+
+    await store.setRequireAppLock(true);
+    expect(await store.getRequireAppLock()).toBe(true);
+  });
 });
 
 describe("unlockWithBiometrics", () => {

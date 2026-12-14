@@ -192,7 +192,7 @@ struct ClearMonthHomeWidgetView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             } else {
-              Text("\(data.clearMonthTargetPercent)% household goal")
+              Text("\(data.clearMonthTargetPercent)% monthly goal")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             }

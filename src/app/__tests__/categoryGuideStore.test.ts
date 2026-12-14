@@ -33,4 +33,13 @@ describe("createCategoryGuideStore", () => {
       "## Groceries\nCustom rules for our household."
     );
   });
+
+  it("resets a custom guide back to the bundled starter guide", async () => {
+    const store = createCategoryGuideStore(createMemoryTextFile());
+    await store.importBaseGuide("## Custom\nMy custom rule");
+    expect(await store.getBaseGuide()).toBe("## Custom\nMy custom rule");
+
+    await store.resetBaseGuide();
+    expect(await store.getBaseGuide()).toBe(DEFAULT_BASE_CATEGORY_GUIDE);
+  });
 });

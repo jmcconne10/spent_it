@@ -173,4 +173,27 @@ describe("createAdaptiveNoteParser", () => {
     // Apple should remain the active engine for subsequent notes
     expect(await adaptive.getActiveEngine()).toBe("apple");
   });
+
+  it("reports engine='manual' and returns needs_review cleanly when neither Apple Intelligence nor Gemini is available", async () => {
+    const appleBridge: AppleFoundationModelsBridge = {
+      isAvailable: async () => false,
+      generatePurchaseJson: async () => {
+        throw new Error("should not call");
+      },
+    };
+    const geminiParser = createGeminiNoteParser({
+      generateJson: async () => VALID_JSON,
+    });
+
+    const adaptive = createAdaptiveNoteParser({
+      appleBridge,
+      geminiParser,
+      isGeminiAvailable: async () => false,
+    });
+
+    expect(await adaptive.getActiveEngine()).toBe("manual");
+    const result = await adaptive.parse(SAMPLE_INPUT);
+    expect(result.status).toBe("needs_review");
+    expect(result.engine).toBe("manual");
+  });
 });

@@ -12,7 +12,7 @@ export interface GeminiParserOptions {
 }
 
 /**
- * Structured output schema matching `@react-native-firebase/ai` Schema / OpenAPI JSON Schema.
+ * Structured output schema matching Google Gemini OpenAPI JSON Schema.
  */
 export const PURCHASE_RESPONSE_SCHEMA = {
   type: "object",

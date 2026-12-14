@@ -1,5 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { isSplitParts } from "../../matcher/splitMath.ts";
 import type { NoteStatus, PurchaseNote } from "../../storage/types.ts";
 import { formatShortIsoDate } from "../formatDate.ts";
 import { colors, radii, spacing } from "../theme.ts";
@@ -15,7 +16,9 @@ export interface NoteCardProps {
 }
 
 export function NoteCard({ note, categoryNameById, onPress }: NoteCardProps) {
-  const badge = statusBadge(note.status);
+  const isPendingSplit =
+    note.status === "parsed_pending_match" && isSplitParts(note.parts);
+  const badge = statusBadge(note.status, isPendingSplit);
   const categoryName = resolveNoteCategoryLabel(note, categoryNameById);
   const isRed = getStatusBucket(note.status) === "needs_attention";
 
@@ -89,7 +92,10 @@ export function NoteCard({ note, categoryNameById, onPress }: NoteCardProps) {
   );
 }
 
-function statusBadge(status: NoteStatus): {
+function statusBadge(
+  status: NoteStatus,
+  isPendingSplit = false
+): {
   label: string;
   bg: string;
   fg: string;
@@ -111,7 +117,7 @@ function statusBadge(status: NoteStatus): {
       return { label: "Parsing…", bg: colors.warningBg, fg: colors.warning };
     case "parsed_pending_match":
       return {
-        label: "Waiting for match",
+        label: isPendingSplit ? "Waiting to post (split)" : "Waiting for match",
         bg: colors.warningBg,
         fg: colors.warning,
       };

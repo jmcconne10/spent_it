@@ -19,6 +19,7 @@ import {
   createAdaptiveNoteParser,
   type AdaptiveNoteParser,
 } from "../parser/adaptive.ts";
+import { createGeminiRestNoteParser } from "../parser/geminiRest.ts";
 import { createExpoSqliteExecutor } from "../storage/expoSqliteExecutor.ts";
 import { createNoteRepository } from "../storage/noteRepository.ts";
 import type { NoteRepository } from "../storage/types.ts";
@@ -34,10 +35,6 @@ import {
   type CategoryGuideStore,
 } from "./categoryGuideStore.ts";
 import { appLog } from "./debugLog.ts";
-import {
-  createFirebaseGeminiNoteParser,
-  ensureFirebaseAppCheck,
-} from "./firebaseGemini.ts";
 
 export interface AppRuntime {
   sessionStore: SessionStore;
@@ -114,16 +111,21 @@ async function initAppRuntime(): Promise<AppRuntime> {
     },
   });
 
-  const parser = createAdaptiveNoteParser({
-    appleBridge: appleFoundationModelsBridge,
-    geminiParser: createFirebaseGeminiNoteParser(),
+  const geminiParser = createGeminiRestNoteParser({
+    getApiKey: () => sessionStore.getGeminiApiKey(),
     onLog: appLog,
   });
 
-  // Always warm up Firebase App Check at startup so Gemini fallback is immediately ready.
+  const parser = createAdaptiveNoteParser({
+    appleBridge: appleFoundationModelsBridge,
+    geminiParser,
+    isGeminiAvailable: async () =>
+      Boolean(await sessionStore.getGeminiApiKey()),
+    onLog: appLog,
+  });
+
   const activeEngine = await parser.getActiveEngine();
   appLog(`Active parser engine: ${activeEngine}`);
-  void ensureFirebaseAppCheck();
 
   return {
     sessionStore,

@@ -1,14 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { ExpoConfig } from "expo/config";
 
 const BUNDLE_ID = "com.joemcconnell.spentit";
 const APP_GROUP_ID = "group.com.joemcconnell.spentit";
-const googleServicesPath = path.resolve(
-  __dirname,
-  "GoogleService-Info.plist"
-);
-const hasGoogleServices = fs.existsSync(googleServicesPath);
 
 const config: ExpoConfig = {
   name: "Spent It",
@@ -22,12 +15,8 @@ const config: ExpoConfig = {
     bundleIdentifier: BUNDLE_ID,
     buildNumber: "7",
     supportsTablet: false,
-    ...(hasGoogleServices
-      ? { googleServicesFile: "./GoogleService-Info.plist" }
-      : {}),
     entitlements: {
       "com.apple.security.application-groups": [APP_GROUP_ID],
-      "com.apple.developer.devicecheck.appattest-environment": "production",
     },
     infoPlist: {
       NSFaceIDUsageDescription:
@@ -58,13 +47,9 @@ const config: ExpoConfig = {
     "expo-background-task",
     "./plugins/withSpentItAppIntents.cjs",
     "./plugins/withSpentItWidgets.cjs",
-    ...(hasGoogleServices
-      ? ["@react-native-firebase/app", "@react-native-firebase/app-check"]
-      : []),
   ],
   extra: {
     appGroupId: APP_GROUP_ID,
-    firebaseConfigured: hasGoogleServices,
   },
 };
 

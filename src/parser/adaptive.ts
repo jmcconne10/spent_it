@@ -17,8 +17,12 @@ export interface AdaptiveNoteParser extends NoteParser {
 export interface AdaptiveNoteParserOptions {
   appleBridge?: AppleFoundationModelsBridge | null;
   geminiParser: NoteParser;
+  isGeminiAvailable?: () => Promise<boolean>;
   onLog?: (message: string, level?: "info" | "warn" | "error") => void;
 }
+
+const MANUAL_FALLBACK_REASON =
+  "No AI parser configured on this device. Add a free Gemini API key in Settings or categorize this note manually.";
 
 export function createAdaptiveNoteParser(
   options: AdaptiveNoteParserOptions
@@ -29,15 +33,28 @@ export function createAdaptiveNoteParser(
   const log = options.onLog ?? (() => {});
   let appleFailedAtRuntime = false;
 
-  async function resolveEngine(): Promise<ParserEngine> {
-    if (!options.appleBridge || appleFailedAtRuntime) {
-      return "gemini";
+  async function checkGeminiAvailable(): Promise<boolean> {
+    if (!options.isGeminiAvailable) {
+      return true;
     }
     try {
-      return (await options.appleBridge.isAvailable()) ? "apple" : "gemini";
+      return await options.isGeminiAvailable();
     } catch {
-      return "gemini";
+      return false;
     }
+  }
+
+  async function resolveEngine(): Promise<ParserEngine> {
+    if (options.appleBridge && !appleFailedAtRuntime) {
+      try {
+        if (await options.appleBridge.isAvailable()) {
+          return "apple";
+        }
+      } catch {
+        // Fall through to Gemini / manual check
+      }
+    }
+    return (await checkGeminiAvailable()) ? "gemini" : "manual";
   }
 
   return {
@@ -49,6 +66,9 @@ export function createAdaptiveNoteParser(
         try {
           const appleResult = await appleParser.parse(input);
           if (appleResult.status === "parsed") {
+            return appleResult;
+          }
+          if (!(await checkGeminiAvailable())) {
             return appleResult;
           }
           log(
@@ -71,6 +91,17 @@ export function createAdaptiveNoteParser(
         } catch (err) {
           if (err instanceof ParserTransientError) {
             appleFailedAtRuntime = true;
+            if (!(await checkGeminiAvailable())) {
+              log(
+                `Apple Foundation Models failed at runtime (${err.message}) and no Gemini API key is configured.`,
+                "warn"
+              );
+              return {
+                status: "needs_review",
+                reason: MANUAL_FALLBACK_REASON,
+                engine: "manual",
+              };
+            }
             log(
               `Apple Foundation Models failed at runtime (${err.message}); falling back to Gemini.`,
               "warn"
@@ -80,6 +111,15 @@ export function createAdaptiveNoteParser(
           throw err;
         }
       }
+
+      if (engine === "manual") {
+        return {
+          status: "needs_review",
+          reason: MANUAL_FALLBACK_REASON,
+          engine: "manual",
+        };
+      }
+
       return options.geminiParser.parse(input);
     },
   };

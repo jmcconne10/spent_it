@@ -15,6 +15,10 @@ export interface SessionStore {
   setExcludedAccountIds(accountIds: ReadonlyArray<string>): Promise<void>;
   getConfirmBeforeDelete(): Promise<boolean>;
   setConfirmBeforeDelete(confirm: boolean): Promise<void>;
+  getGeminiApiKey(): Promise<string | null>;
+  setGeminiApiKey(apiKey: string | null): Promise<void>;
+  getRequireAppLock(): Promise<boolean>;
+  setRequireAppLock(requireLock: boolean): Promise<void>;
 }
 
 export interface SessionStoreOptions {
@@ -26,6 +30,8 @@ const KEY_DEVICE_UUID = "spent_it.device_uuid";
 const KEY_TAG_OVERRIDE = "spent_it.tag_override";
 const KEY_EXCLUDED_ACCOUNT_IDS = "spent_it.excluded_account_ids";
 const KEY_CONFIRM_BEFORE_DELETE = "spent_it.confirm_before_delete";
+const KEY_GEMINI_API_KEY = "spent_it.gemini_api_key";
+const KEY_REQUIRE_APP_LOCK = "spent_it.require_app_lock";
 
 function normalizeAccountIds(raw: ReadonlyArray<unknown>): string[] {
   return Array.from(
@@ -116,6 +122,33 @@ export function createSessionStore(
       await secureStore.setItem(
         KEY_CONFIRM_BEFORE_DELETE,
         confirm ? "true" : "false"
+      );
+    },
+
+    async getGeminiApiKey(): Promise<string | null> {
+      const raw = await secureStore.getItem(KEY_GEMINI_API_KEY);
+      const trimmed = raw?.trim() ?? "";
+      return trimmed || null;
+    },
+
+    async setGeminiApiKey(apiKey: string | null): Promise<void> {
+      const trimmed = apiKey?.trim() ?? "";
+      if (!trimmed) {
+        await secureStore.deleteItem(KEY_GEMINI_API_KEY);
+        return;
+      }
+      await secureStore.setItem(KEY_GEMINI_API_KEY, trimmed);
+    },
+
+    async getRequireAppLock(): Promise<boolean> {
+      const raw = await secureStore.getItem(KEY_REQUIRE_APP_LOCK);
+      return raw !== "false";
+    },
+
+    async setRequireAppLock(requireLock: boolean): Promise<void> {
+      await secureStore.setItem(
+        KEY_REQUIRE_APP_LOCK,
+        requireLock ? "true" : "false"
       );
     },
   };

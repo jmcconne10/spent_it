@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Linking,
   Pressable,
   ScrollView,
   Share,
@@ -10,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { DEFAULT_BASE_CATEGORY_GUIDE } from "../../assets/defaultCategoryGuide.ts";
 import {
   formatAccountDisplayName,
   partitionVisibleAccounts,
@@ -21,19 +24,31 @@ import type {
 } from "../../motivation/types.ts";
 import type { ParserEngine } from "../../parser/types.ts";
 import type { LogEntry } from "../debugLog.ts";
+import {
+  GEMINI_API_KEY_URL,
+  INDEPENDENT_APP_DISCLAIMER,
+  PRIVACY_POLICY_URL,
+  SUPPORT_URL,
+} from "../legalLinks.ts";
 import { colors, radii, spacing } from "../theme.ts";
+import { APP_VERSION_LABEL } from "../version.ts";
 
 export interface SettingsScreenProps {
+  demoMode?: boolean;
   userEmail: string | null;
   defaultTagName: string | null;
   tagOverride: string | null;
   activeEngine: ParserEngine;
+  hasGeminiApiKey: boolean;
+  requireAppLock: boolean;
   baseCategoryGuide: string;
   logs: LogEntry[];
   motivationSettings: MotivationSettings;
   confirmBeforeDelete: boolean;
   accounts: MonarchAccount[];
   excludedAccountIds: string[];
+  onSaveGeminiApiKey: (apiKey: string | null) => Promise<void>;
+  onSaveRequireAppLock: (next: boolean) => Promise<void>;
   onSaveConfirmBeforeDelete: (next: boolean) => Promise<void>;
   onToggleExcludedAccount: (
     accountId: string,
@@ -42,30 +57,43 @@ export interface SettingsScreenProps {
   onSaveMotivationSettings: (next: MotivationSettings) => Promise<void>;
   onLoadThirtyDayMetrics: () => Promise<ThirtyDayMetrics>;
   onSaveTagOverride: (next: string | null) => Promise<void>;
+  onSaveBaseGuide: (markdown: string) => Promise<void>;
+  onResetBaseGuide: () => Promise<void>;
   onImportBaseGuide: () => Promise<void>;
+  onOpenSetupGuide: () => void;
   onSignOut: () => Promise<void>;
 }
 
 export function SettingsScreen({
+  demoMode = false,
   userEmail,
   defaultTagName,
   tagOverride,
   activeEngine,
+  hasGeminiApiKey,
+  requireAppLock,
   baseCategoryGuide,
   logs,
   motivationSettings,
   confirmBeforeDelete,
   accounts,
   excludedAccountIds,
+  onSaveGeminiApiKey,
+  onSaveRequireAppLock,
   onSaveConfirmBeforeDelete,
   onToggleExcludedAccount,
   onSaveMotivationSettings,
   onLoadThirtyDayMetrics,
   onSaveTagOverride,
+  onSaveBaseGuide,
+  onResetBaseGuide,
   onImportBaseGuide,
+  onOpenSetupGuide,
   onSignOut,
 }: SettingsScreenProps) {
   const [tagInput, setTagInput] = useState(tagOverride ?? "");
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [guideDraft, setGuideDraft] = useState(baseCategoryGuide);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [targetInput, setTargetInput] = useState(
     String(motivationSettings.clearMonthTargetPercent)
@@ -78,7 +106,35 @@ export function SettingsScreen({
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [metrics, setMetrics] = useState<ThirtyDayMetrics | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
+  const [logsExpanded, setLogsExpanded] = useState(false);
   const [showOtherAccounts, setShowOtherAccounts] = useState(false);
+  const [savedFlash, setSavedFlash] = useState<
+    "gemini" | "goals" | "tag" | "guide" | null
+  >(null);
+  const savedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flashSaved = (key: "gemini" | "goals" | "tag" | "guide") => {
+    setSavedFlash(key);
+    if (savedFlashTimerRef.current) {
+      clearTimeout(savedFlashTimerRef.current);
+    }
+    savedFlashTimerRef.current = setTimeout(() => {
+      setSavedFlash(null);
+      savedFlashTimerRef.current = null;
+    }, 1800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (savedFlashTimerRef.current) {
+        clearTimeout(savedFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setGuideDraft(baseCategoryGuide);
+  }, [baseCategoryGuide]);
 
   const { spending: spendingAccounts, other: otherAccounts } = useMemo(
     () => partitionVisibleAccounts(accounts),
@@ -149,6 +205,7 @@ export function SettingsScreen({
       minEligibleAmount: nextMin,
     });
     setStatusMessage("Clear Month preferences saved.");
+    flashSaved("goals");
   };
 
   const handleAddExcludedMerchant = async () => {
@@ -189,21 +246,131 @@ export function SettingsScreen({
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Monarch Account</Text>
-          <Text style={styles.valueText}>{userEmail ?? "Signed in"}</Text>
-          <Text style={styles.subLabel}>Active Parsing Engine</Text>
           <Text style={styles.valueText}>
-            {activeEngine === "apple"
-              ? "Apple Intelligence (On-Device Foundation Models)"
-              : "Gemini (Firebase AI Logic + App Check)"}
+            {demoMode ? "Demo Mode (Offline Sample)" : (userEmail ?? "Signed in")}
           </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>Siri, Lock Screen &amp; Widgets</Text>
+          <Text style={styles.helperText}>
+            Log purchases hands-free with Siri or a one-tap Lock Screen
+            shortcut.
+          </Text>
+          <Pressable
+            style={styles.secondaryButton}
+            onPress={onOpenSetupGuide}
+          >
+            <Text style={styles.secondaryButtonText}>
+              Open Setup Guide →
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>AI Parsing</Text>
+          <Text style={styles.subLabel}>Active Engine</Text>
+          <Text style={styles.valueText}>
+            {demoMode
+              ? "Demo Mode (Offline Local Parser)"
+              : activeEngine === "apple"
+                ? "Apple Intelligence (On-Device)"
+                : activeEngine === "gemini"
+                  ? "Gemini (Your API Key)"
+                  : "Manual (No AI parser configured)"}
+          </Text>
+          <Text style={styles.helperText}>
+            Apple Intelligence runs free on-device on supported iPhones (iOS
+            26+). On other devices—or as a backup parser—you can add your own
+            free Google AI Studio Gemini API key (stored in iOS Keychain).
+          </Text>
+          <Text style={styles.subLabel}>
+            Gemini API Key ({hasGeminiApiKey ? "Saved in Keychain" : "Not set"})
+          </Text>
+          <TextInput
+            style={styles.input}
+            value={geminiKeyInput}
+            onChangeText={setGeminiKeyInput}
+            placeholder={
+              hasGeminiApiKey
+                ? "•••••••••••••••• (paste new key to replace)"
+                : "Paste Gemini API key (optional)"
+            }
+            placeholderTextColor={colors.textSecondary}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+          />
+          <View style={styles.buttonRow}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.primaryButton,
+                styles.flexButton,
+                savedFlash === "gemini" && styles.savedButton,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={async () => {
+                const trimmed = geminiKeyInput.trim();
+                if (!trimmed) {
+                  setStatusMessage("Paste a Gemini API key first.");
+                  return;
+                }
+                try {
+                  await onSaveGeminiApiKey(trimmed);
+                  setGeminiKeyInput("");
+                  setStatusMessage("Gemini API key saved to Keychain.");
+                  flashSaved("gemini");
+                } catch (err) {
+                  setStatusMessage(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not save Gemini API key."
+                  );
+                }
+              }}
+            >
+              <Text style={styles.primaryButtonText}>
+                {savedFlash === "gemini" ? "✓ Saved" : "Save Key"}
+              </Text>
+            </Pressable>
+            {hasGeminiApiKey ? (
+              <Pressable
+                style={[styles.secondaryButton, styles.flexButton]}
+                onPress={async () => {
+                  try {
+                    await onSaveGeminiApiKey(null);
+                    setGeminiKeyInput("");
+                    setStatusMessage("Gemini API key removed.");
+                  } catch (err) {
+                    setStatusMessage(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not remove Gemini API key."
+                    );
+                  }
+                }}
+              >
+                <Text style={styles.secondaryButtonText}>Remove Key</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <Pressable
+            style={styles.linkButton}
+            onPress={() => void Linking.openURL(GEMINI_API_KEY_URL)}
+          >
+            <Text style={styles.linkButtonText}>
+              Get a free Gemini API key at Google AI Studio ↗
+            </Text>
+          </Pressable>
         </View>
 
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Matching Accounts (This Phone)</Text>
           <Text style={styles.helperText}>
             Only checked accounts can auto-match notes from this phone. Turn off
-            solo cards belonging to the other spouse — shared cards stay checked
-            on both phones. Does not affect the shared Clear Month ring.
+            separate personal cards belonging to another household member while
+            keeping your own and shared cards checked. Does not affect the Clear
+            Month ring.
           </Text>
           {spendingAccounts.length === 0 && otherAccounts.length === 0 ? (
             <Text style={styles.helperText}>
@@ -251,6 +418,31 @@ export function SettingsScreen({
           <Text style={styles.sectionLabel}>App Preferences</Text>
           <View style={styles.toggleRow}>
             <View style={styles.toggleLabelBlock}>
+              <Text style={styles.toggleTitle}>Require App Lock</Text>
+              <Text style={styles.helperText}>
+                Ask for Face ID, Touch ID, or Passcode when opening Spent It.
+              </Text>
+            </View>
+            <Switch
+              value={requireAppLock}
+              onValueChange={async (val) => {
+                try {
+                  await onSaveRequireAppLock(val);
+                  setStatusMessage(
+                    val ? "App Lock turned on." : "App Lock turned off."
+                  );
+                } catch (err) {
+                  setStatusMessage(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not save App Lock preference."
+                  );
+                }
+              }}
+            />
+          </View>
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleLabelBlock}>
               <Text style={styles.toggleTitle}>Confirm before deleting</Text>
               <Text style={styles.helperText}>
                 Ask before deleting an entry or reverting a matched Monarch
@@ -280,11 +472,11 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionLabel}>Clear Month & Noted Weeks</Text>
+          <Text style={styles.sectionLabel}>Clear Month &amp; Noted Weeks</Text>
           <Text style={styles.helperText}>
-            The ring counts household card purchases noted by either of you.
-            Bills, subscriptions and transfers never count. Your weekly run
-            counts only your notes and stays on your phone.
+            The ring counts eligible card purchases noted in your Monarch
+            account. Bills, subscriptions and transfers never count. Your weekly
+            run counts only notes logged on this phone.
           </Text>
 
           <View style={styles.toggleRow}>
@@ -379,10 +571,21 @@ export function SettingsScreen({
             </View>
           </View>
           <Pressable
-            style={styles.secondaryButton}
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              savedFlash === "goals" && styles.savedButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={() => void handleSaveThresholds()}
           >
-            <Text style={styles.secondaryButtonText}>Save Ring Goals</Text>
+            <Text
+              style={[
+                styles.secondaryButtonText,
+                savedFlash === "goals" && styles.primaryButtonText,
+              ]}
+            >
+              {savedFlash === "goals" ? "✓ Saved" : "Save Ring Goals"}
+            </Text>
           </Pressable>
 
           <Text style={styles.subLabel}>Excluded merchants (never count)</Text>
@@ -391,7 +594,7 @@ export function SettingsScreen({
               style={[styles.input, styles.merchantTextInput]}
               value={merchantInput}
               onChangeText={setMerchantInput}
-              placeholder="e.g. ComEd, State Farm"
+              placeholder="e.g. Electric Co, Car Insurance"
               placeholderTextColor={colors.textSecondary}
               onSubmitEditing={() => void handleAddExcludedMerchant()}
             />
@@ -421,7 +624,7 @@ export function SettingsScreen({
           <Text style={styles.sectionLabel}>Per-Person Monarch Tag</Text>
           <Text style={styles.helperText}>
             Auto-derived from your Monarch profile (
-            {defaultTagName ?? "e.g. Robin's note"}). Leave blank to use the
+            {defaultTagName ?? "e.g. Alex's note"}). Leave blank to use the
             automatic tag.
           </Text>
           <TextInput
@@ -432,22 +635,96 @@ export function SettingsScreen({
             placeholderTextColor={colors.textSecondary}
           />
           <Pressable
-            style={styles.primaryButton}
+            style={({ pressed }) => [
+              styles.primaryButton,
+              savedFlash === "tag" && styles.savedButton,
+              pressed && styles.buttonPressed,
+            ]}
             onPress={async () => {
               await onSaveTagOverride(tagInput.trim() || null);
               setStatusMessage("Tag preference saved.");
+              flashSaved("tag");
             }}
           >
-            <Text style={styles.primaryButtonText}>Save Tag Preference</Text>
+            <Text style={styles.primaryButtonText}>
+              {savedFlash === "tag" ? "✓ Saved" : "Save Tag Preference"}
+            </Text>
           </Pressable>
         </View>
 
         <View style={styles.card}>
           <Text style={styles.sectionLabel}>Base Category Guide</Text>
           <Text style={styles.helperText}>
-            Markdown guide sent to the parser alongside your real Monarch
-            categories.
+            Plain-text or Markdown hints sent to the parser alongside your real
+            Monarch categories. Edit directly below or import a .md file.
           </Text>
+          <TextInput
+            style={[styles.input, styles.guideEditorInput]}
+            value={guideDraft}
+            onChangeText={setGuideDraft}
+            multiline
+            textAlignVertical="top"
+            placeholder="Describe your budget category rules..."
+            placeholderTextColor={colors.textSecondary}
+          />
+          <View style={styles.buttonRow}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.primaryButton,
+                styles.flexButton,
+                savedFlash === "guide" && styles.savedButton,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={async () => {
+                setStatusMessage(null);
+                try {
+                  await onSaveBaseGuide(guideDraft);
+                  setStatusMessage("Base category guide saved.");
+                  flashSaved("guide");
+                } catch (err) {
+                  setStatusMessage(
+                    err instanceof Error ? err.message : "Could not save guide."
+                  );
+                }
+              }}
+            >
+              <Text style={styles.primaryButtonText}>
+                {savedFlash === "guide" ? "✓ Saved" : "Save Guide"}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.secondaryButton, styles.flexButton]}
+              onPress={() => {
+                Alert.alert(
+                  "Reset Category Guide",
+                  "Restore the bundled starter category guide?",
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Reset",
+                      style: "destructive",
+                      onPress: () => {
+                        void onResetBaseGuide()
+                          .then(() => {
+                            setGuideDraft(DEFAULT_BASE_CATEGORY_GUIDE);
+                            setStatusMessage("Reset to starter category guide.");
+                          })
+                          .catch((err) =>
+                            setStatusMessage(
+                              err instanceof Error
+                                ? err.message
+                                : "Reset failed."
+                            )
+                          );
+                      },
+                    },
+                  ]
+                );
+              }}
+            >
+              <Text style={styles.secondaryButtonText}>Reset Default</Text>
+            </Pressable>
+          </View>
           <Pressable
             style={styles.secondaryButton}
             onPress={async () => {
@@ -463,12 +740,9 @@ export function SettingsScreen({
             }}
           >
             <Text style={styles.secondaryButtonText}>
-              Import Base Category Guide (.md)
+              Import from File (.md)
             </Text>
           </Pressable>
-          <View style={styles.guidePreview}>
-            <Text style={styles.guideText}>{baseCategoryGuide}</Text>
-          </View>
         </View>
 
         <View style={styles.card}>
@@ -524,20 +798,50 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionLabel}>Recent Diagnostics Logs</Text>
-          <View style={styles.guidePreview}>
-            <Text style={styles.guideText}>
-              {logs.length === 0
-                ? "(No logs yet)"
-                : logs
-                    .slice(0, 25)
-                    .map(
-                      (l) =>
-                        `${l.timestamp} [${l.level.toUpperCase()}] ${l.message}`
-                    )
-                    .join("\n")}
-            </Text>
+          <Text style={styles.sectionLabel}>About &amp; Legal</Text>
+          <Text style={styles.helperText}>{INDEPENDENT_APP_DISCLAIMER}</Text>
+          <View style={styles.legalLinksRow}>
+            <Pressable
+              style={styles.linkButton}
+              onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}
+            >
+              <Text style={styles.linkButtonText}>Privacy Policy ↗</Text>
+            </Pressable>
+            <Pressable
+              style={styles.linkButton}
+              onPress={() => void Linking.openURL(SUPPORT_URL)}
+            >
+              <Text style={styles.linkButtonText}>Support ↗</Text>
+            </Pressable>
           </View>
+          <Text style={styles.versionFoot}>Spent It {APP_VERSION_LABEL}</Text>
+        </View>
+
+        <View style={styles.card}>
+          <Pressable
+            style={styles.collapsibleHeader}
+            onPress={() => setLogsExpanded((prev) => !prev)}
+          >
+            <Text style={styles.sectionLabel}>Troubleshooting &amp; Logs</Text>
+            <Text style={styles.collapsibleChevron}>
+              {logsExpanded ? "Hide" : "Show"}
+            </Text>
+          </Pressable>
+          {logsExpanded ? (
+            <View style={styles.guidePreview}>
+              <Text style={styles.guideText}>
+                {logs.length === 0
+                  ? "(No logs yet)"
+                  : logs
+                      .slice(0, 25)
+                      .map(
+                        (l) =>
+                          `${l.timestamp} [${l.level.toUpperCase()}] ${l.message}`
+                      )
+                      .join("\n")}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {statusMessage ? (
@@ -545,7 +849,9 @@ export function SettingsScreen({
         ) : null}
 
         <Pressable style={styles.signOutButton} onPress={onSignOut}>
-          <Text style={styles.signOutText}>Sign Out of Monarch</Text>
+          <Text style={styles.signOutText}>
+            {demoMode ? "Exit Demo Mode" : "Sign Out of Monarch"}
+          </Text>
         </Pressable>
       </ScrollView>
     </View>
@@ -802,6 +1108,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: spacing.xs,
   },
+  savedButton: {
+    backgroundColor: colors.success,
+    borderColor: colors.success,
+  },
+  buttonPressed: {
+    opacity: 0.72,
+  },
   primaryButtonText: {
     color: colors.accentText,
     fontWeight: "600",
@@ -825,6 +1138,37 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     padding: spacing.md,
     marginTop: spacing.sm,
+  },
+  guideEditorInput: {
+    minHeight: 160,
+    fontSize: 13,
+    fontFamily: "Menlo",
+  },
+  buttonRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  flexButton: {
+    flex: 1,
+  },
+  linkButton: {
+    paddingVertical: 6,
+  },
+  linkButtonText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  legalLinksRow: {
+    flexDirection: "row",
+    gap: spacing.lg,
+    marginTop: spacing.xs,
+  },
+  versionFoot: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
   },
   guideText: {
     fontSize: 12,
