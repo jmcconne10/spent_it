@@ -3,6 +3,11 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] (Build 9) — 2026-12-15
+
+### Fixed
+- **Gemini REST model update:** Switched the default BYOK Gemini REST model from retired `gemini-2.5-flash-lite` to **`gemini-3.5-flash-lite`** so new and existing Google AI Studio API keys parse cleanly.
+
 ## [1.1.0] (Build 8) — 2026-12-13
 
 Public App Store readiness release.
