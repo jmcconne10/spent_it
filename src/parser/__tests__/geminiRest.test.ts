@@ -60,10 +60,9 @@ describe("createGeminiRestNoteParser", () => {
     });
 
     const result = await parser.parse(SAMPLE_INPUT);
-    expect(capturedUrl).toContain(
-      "https://generativelanguage.googleapis.com/v1beta/models/"
+    expect(capturedUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
     );
-    expect(capturedUrl).toContain(":generateContent");
     expect(capturedHeaders["x-goog-api-key"]).toBe("AIzaSy-test-key");
     expect(result.status).toBe("parsed");
     if (result.status === "parsed") {
