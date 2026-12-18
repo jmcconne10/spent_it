@@ -13,7 +13,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: "9",
+    buildNumber: "10",
     supportsTablet: false,
     entitlements: {
       "com.apple.security.application-groups": [APP_GROUP_ID],
