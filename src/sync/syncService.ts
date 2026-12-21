@@ -311,6 +311,59 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     return updated;
   }
 
+  async function reconcileClaim(
+    note: PurchaseNote,
+    now: string,
+    categoryNameById?: Map<string, string>
+  ): Promise<PurchaseNote> {
+    if (!note.claim) {
+      return note;
+    }
+
+    const oldTxnId = note.claim.monarchTransactionId;
+    const fresh = await monarch.getTransaction(oldTxnId);
+
+    // Re-read before saving so an in-flight delete/unlink/switch is never overwritten.
+    const latest = await repo.getById(note.id);
+    if (!latest || latest.claim?.monarchTransactionId !== oldTxnId) {
+      return latest ?? note;
+    }
+
+    if (!fresh) {
+      const released: PurchaseNote = {
+        ...latest,
+        status: "parsed_pending_match",
+        claim: null,
+        tieCandidateIds: [],
+        updatedAt: now,
+      };
+      await repo.save(released);
+      log(
+        `Pending Monarch txn ${oldTxnId} disappeared for "${latest.store ?? latest.rawText}"; returning to match queue.`
+      );
+      return released;
+    }
+
+    const nextClaim = applyFreshTransactionToClaim(
+      latest.claim,
+      fresh,
+      categoryNameById
+    );
+    const hasAppliedSplits = Boolean(
+      latest.claim.appliedSplits && latest.claim.appliedSplits.length > 0
+    );
+    const updated: PurchaseNote = {
+      ...latest,
+      primaryCategoryId: hasAppliedSplits
+        ? latest.primaryCategoryId
+        : fresh.categoryId,
+      claim: nextClaim,
+      updatedAt: now,
+    };
+    await repo.save(updated);
+    return updated;
+  }
+
   return {
     async runSync(runOptions: RunSyncOptions = {}): Promise<SyncRunResult> {
       const now = runOptions.now ?? new Date().toISOString();
@@ -387,6 +440,28 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
               continue;
             }
             throw err;
+          }
+        }
+
+        // Phase 1.5: Reconcile claims matched while pending before Phase 2 matching
+        // so disappeared pending transactions immediately re-match on the same sync.
+        if (!dryRun) {
+          const matchedForCheck = await repo.listByStatuses([
+            "matched",
+            "matched_tie",
+          ]);
+          for (const matchedNote of matchedForCheck) {
+            if (matchedNote.claim?.matchedPending !== true) {
+              continue;
+            }
+            try {
+              await reconcileClaim(matchedNote, now, categoryNameById);
+            } catch (err) {
+              log(
+                `Failed to reconcile pending claim for "${matchedNote.store ?? matchedNote.rawText}": ${err instanceof Error ? err.message : String(err)}`,
+                "warn"
+              );
+            }
           }
         }
 

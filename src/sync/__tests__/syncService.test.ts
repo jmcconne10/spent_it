@@ -1331,4 +1331,77 @@ describe("SyncService", () => {
       -40, -60,
     ]);
   });
+
+  it("re-matches a note on the same sync when its previously matched pending transaction disappears and a new posted transaction appears", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-cineplanet-pending",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: true,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-cineplanet",
+      rawText: "Cineplanet $14.50 popcorn entertainment",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    expect((await repo.getById("note-cineplanet"))?.claim?.monarchTransactionId).toBe(
+      "txn-cineplanet-pending"
+    );
+
+    // Monarch deletes the pending transaction and posts a brand-new ID without Spent It edits
+    monarch.transactions.delete("txn-cineplanet-pending");
+    monarch.transactions.set("txn-cineplanet-posted", {
+      id: "txn-cineplanet-posted",
+      date: "2026-12-19",
+      amount: -14.5,
+      pending: false,
+      merchantName: "CINEPLANET",
+      categoryId: "cat-groceries",
+      notes: "",
+      tags: [],
+      needsReview: false,
+    });
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    const healed = await repo.getById("note-cineplanet");
+    expect(healed?.status).toBe("matched");
+    expect(healed?.claim?.monarchTransactionId).toBe("txn-cineplanet-posted");
+    expect(healed?.claim?.matchedPending).toBe(false);
+    expect(healed?.excludedTransactionIds).toEqual([]);
+
+    const posted = monarch.transactions.get("txn-cineplanet-posted")!;
+    expect(posted.categoryId).toBe("cat-sporting");
+    expect(posted.notes).toBe("popcorn");
+    expect(posted.tags.map((t) => t.name)).toContain("Robin's note");
+  });
 });
