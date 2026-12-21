@@ -1096,37 +1096,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         throw new Error(`Matched note not found: ${noteId}`);
       }
 
-      const fresh = await monarch.getTransaction(
-        existing.claim.monarchTransactionId
-      );
-      if (!fresh) {
-        return existing;
-      }
-
-      // Re-read before saving so an in-flight delete/unlink/switch is never overwritten.
-      const latest = await repo.getById(noteId);
-      if (
-        !latest ||
-        latest.claim?.monarchTransactionId !==
-          existing.claim.monarchTransactionId
-      ) {
-        return latest ?? existing;
-      }
-
-      const nextClaim = applyFreshTransactionToClaim(latest.claim, fresh);
-      const hasAppliedSplits = Boolean(
-        latest.claim.appliedSplits && latest.claim.appliedSplits.length > 0
-      );
-      const updated: PurchaseNote = {
-        ...latest,
-        primaryCategoryId: hasAppliedSplits
-          ? latest.primaryCategoryId
-          : fresh.categoryId,
-        claim: nextClaim,
-        updatedAt: now,
-      };
-      await repo.save(updated);
-      return updated;
+      return reconcileClaim(existing, now);
     },
 
     async deleteNote(noteId: string): Promise<void> {

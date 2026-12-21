@@ -1641,4 +1641,55 @@ describe("SyncService", () => {
       "cat-clothing"
     );
   });
+
+  it("reuses healing logic in refreshMatchedNote when a matched transaction disappears", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-gone-on-open",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: false,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-gone-on-open",
+      rawText: "Cineplanet $14.50 popcorn",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    monarch.transactions.delete("txn-gone-on-open");
+
+    const refreshed = await sync.refreshMatchedNote(
+      "note-gone-on-open",
+      "2026-12-19T12:00:00Z"
+    );
+    expect(refreshed.status).toBe("parsed_pending_match");
+    expect(refreshed.claim).toBeNull();
+  });
 });
