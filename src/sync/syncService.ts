@@ -344,14 +344,32 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       return released;
     }
 
-    const nextClaim = applyFreshTransactionToClaim(
-      latest.claim,
-      fresh,
-      categoryNameById
-    );
     const hasAppliedSplits = Boolean(
       latest.claim.appliedSplits && latest.claim.appliedSplits.length > 0
     );
+    const idRedirected = fresh.id !== oldTxnId;
+
+    if (
+      !hasAppliedSplits &&
+      !fresh.isSplitTransaction &&
+      !fresh.hasSplitTransactions &&
+      !hasPersonNoteTag(fresh)
+    ) {
+      log(
+        `Re-applying Spent It edits to ${idRedirected ? `redirected Monarch txn ${fresh.id} (was ${oldTxnId})` : `Monarch txn ${fresh.id}`} for "${latest.store ?? latest.rawText}".`
+      );
+      return claimTransaction(latest, fresh, latest.claim.appliedTagId, now, {
+        needsReviewOverride:
+          latest.status === "matched_tie" ? true : undefined,
+        tieCandidateIds: latest.tieCandidateIds,
+        categoryNameById,
+      });
+    }
+
+    const nextClaim: PreClaimSnapshot = {
+      ...applyFreshTransactionToClaim(latest.claim, fresh, categoryNameById),
+      monarchTransactionId: fresh.id,
+    };
     const updated: PurchaseNote = {
       ...latest,
       primaryCategoryId: hasAppliedSplits
