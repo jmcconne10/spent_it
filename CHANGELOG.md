@@ -3,6 +3,11 @@
 All notable changes to **Spent It** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] (Build 11) — 2026-12-21
+
+### Fixed
+- **Pending-to-posted transaction healing:** Reconciles claims matched while pending before matching on every sync (and whenever opening a matched entry in Entry Detail). Automatically re-matches if Monarch deleted the pending transaction, updates `monarchTransactionId` when `redirectPosted` resolves to a new posted ID, and re-applies dropped categories, notes, and tags (snapshotting the posted transaction for clean Unlink/Delete revert and preserving `needsReview` on ties) without overwriting edits when the tag is already intact.
+
 ## [1.1.1] (Build 9) — 2026-12-15
 
 ### Fixed

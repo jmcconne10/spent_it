@@ -6,14 +6,14 @@ const APP_GROUP_ID = "group.com.joemcconnell.spentit";
 const config: ExpoConfig = {
   name: "Spent It",
   slug: "spent-it",
-  version: "1.1.1",
+  version: "1.1.2",
   icon: "./assets/icon.png",
   orientation: "portrait",
   scheme: "spentit",
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: "10",
+    buildNumber: "11",
     supportsTablet: false,
     entitlements: {
       "com.apple.security.application-groups": [APP_GROUP_ID],
