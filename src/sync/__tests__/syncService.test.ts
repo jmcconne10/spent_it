@@ -224,6 +224,16 @@ async function setupHarness(
   return { repo, monarch, sync };
 }
 
+function stubRedirect(
+  monarch: FakeMonarchHarness,
+  oldId: string,
+  newId: string
+): void {
+  const origGetTransaction = monarch.client.getTransaction;
+  monarch.client.getTransaction = async (id: string) =>
+    id === oldId ? origGetTransaction(newId) : origGetTransaction(id);
+}
+
 describe("SyncService", () => {
   it("parses raw note, auto-creates per-person tag, appends note, sets category, and leaves needsReview untouched on confident match", async () => {
     const { repo, monarch, sync } = await setupHarness(
@@ -1330,5 +1340,415 @@ describe("SyncService", () => {
     expect(split.claim?.appliedSplits?.map((s) => s.amount)).toEqual([
       -40, -60,
     ]);
+  });
+
+  it("re-matches a note on the same sync when its previously matched pending transaction disappears and a new posted transaction appears", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-cineplanet-pending",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: true,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-cineplanet",
+      rawText: "Cineplanet $14.50 popcorn entertainment",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    expect((await repo.getById("note-cineplanet"))?.claim?.monarchTransactionId).toBe(
+      "txn-cineplanet-pending"
+    );
+
+    // Monarch deletes the pending transaction and posts a brand-new ID without Spent It edits
+    monarch.transactions.delete("txn-cineplanet-pending");
+    monarch.transactions.set("txn-cineplanet-posted", {
+      id: "txn-cineplanet-posted",
+      date: "2026-12-19",
+      amount: -14.5,
+      pending: false,
+      merchantName: "CINEPLANET",
+      categoryId: "cat-groceries",
+      notes: "",
+      tags: [],
+      needsReview: false,
+    });
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    const healed = await repo.getById("note-cineplanet");
+    expect(healed?.status).toBe("matched");
+    expect(healed?.claim?.monarchTransactionId).toBe("txn-cineplanet-posted");
+    expect(healed?.claim?.matchedPending).toBe(false);
+    expect(healed?.excludedTransactionIds).toEqual([]);
+
+    const posted = monarch.transactions.get("txn-cineplanet-posted")!;
+    expect(posted.categoryId).toBe("cat-sporting");
+    expect(posted.notes).toBe("popcorn");
+    expect(posted.tags.map((t) => t.name)).toContain("Robin's note");
+  });
+
+  it("redirects claim.monarchTransactionId and re-applies edits when redirectPosted returns a new ID missing the Spent It tag", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-pend-redirect",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: true,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-redirect",
+      rawText: "Cineplanet $14.50 popcorn entertainment",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+
+    // Simulate Monarch's getTransaction(oldId, { redirectPosted: true }) returning a brand-new posted txn
+    const postedTxn = {
+      id: "txn-post-redirect",
+      date: "2026-12-19",
+      amount: -14.5,
+      pending: false,
+      merchantName: "CINEPLANET",
+      categoryId: "cat-groceries",
+      notes: "card auth 123",
+      tags: [],
+      needsReview: false,
+    };
+    monarch.transactions.delete("txn-pend-redirect");
+    monarch.transactions.set(postedTxn.id, postedTxn);
+    stubRedirect(monarch, "txn-pend-redirect", "txn-post-redirect");
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    const healed = await repo.getById("note-redirect");
+    expect(healed?.status).toBe("matched");
+    expect(healed?.claim?.monarchTransactionId).toBe("txn-post-redirect");
+    expect(healed?.claim?.matchedPending).toBe(false);
+    expect(healed?.claim?.originalNote).toBe("card auth 123");
+    expect(healed?.claim?.originalCategoryId).toBe("cat-groceries");
+
+    const updated = monarch.transactions.get("txn-post-redirect")!;
+    expect(updated.categoryId).toBe("cat-sporting");
+    expect(updated.notes).toBe("card auth 123\npopcorn");
+    expect(updated.tags.map((t) => t.name)).toContain("Robin's note");
+
+    // Unlink cleanly reverts the redirected posted transaction to its original state
+    await sync.unlinkTransaction("note-redirect", "2026-12-19T12:05:00Z");
+    const reverted = monarch.transactions.get("txn-post-redirect")!;
+    expect(reverted.categoryId).toBe("cat-groceries");
+    expect(reverted.notes).toBe("card auth 123");
+    expect(reverted.tags).toEqual([]);
+  });
+
+  it("updates claim.monarchTransactionId without overwriting Monarch edits when redirectPosted returns a tagged transaction", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-pend-keep",
+          date: "2026-12-18",
+          amount: -20,
+          pending: true,
+          merchantName: "TARGET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Target",
+          approximateAmount: 20,
+          purchasedAt: "2026-12-18",
+          parts: [
+            { categoryId: "cat-clothing", amount: 20, description: "socks" },
+          ],
+          primaryCategoryId: "cat-clothing",
+          conciseNote: "socks",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-keep",
+      rawText: "Target $20 socks",
+      capturedAt: "2026-12-18T15:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T15:05:00Z" });
+    const tag = monarch.tags[0]!;
+
+    // Posted txn carries the person tag AND a manual user edit in Monarch
+    monarch.transactions.delete("txn-pend-keep");
+    monarch.transactions.set("txn-post-keep", {
+      id: "txn-post-keep",
+      date: "2026-12-19",
+      amount: -21.5,
+      pending: false,
+      merchantName: "TARGET",
+      categoryId: "cat-groceries",
+      notes: "socks + milk (edited in Monarch)",
+      tags: [tag],
+      needsReview: false,
+    });
+    stubRedirect(monarch, "txn-pend-keep", "txn-post-keep");
+
+    const updateCallsBefore = monarch.updateCalls.length;
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    expect(monarch.updateCalls.length).toBe(updateCallsBefore);
+    const healed = await repo.getById("note-keep");
+    expect(healed?.claim?.monarchTransactionId).toBe("txn-post-keep");
+    expect(healed?.claim?.matchedPending).toBe(false);
+    expect(healed?.claim?.matchedAmount).toBe(-21.5);
+    expect(healed?.primaryCategoryId).toBe("cat-groceries");
+    expect(monarch.transactions.get("txn-post-keep")?.notes).toBe(
+      "socks + milk (edited in Monarch)"
+    );
+  });
+
+  it("preserves matched_tie status and needsReview when re-applying to a redirected tie transaction", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-tie-a-pend",
+          date: "2026-12-18",
+          amount: -30,
+          pending: true,
+          merchantName: "TARGET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+        {
+          id: "txn-tie-b-pend",
+          date: "2026-12-18",
+          amount: -30,
+          pending: true,
+          merchantName: "TARGET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Target",
+          approximateAmount: 30,
+          purchasedAt: "2026-12-18",
+          parts: [
+            { categoryId: "cat-clothing", amount: 30, description: "shirt" },
+          ],
+          primaryCategoryId: "cat-clothing",
+          conciseNote: "shirt",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-tie-redirect",
+      rawText: "Target $30 shirt",
+      capturedAt: "2026-12-18T15:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T15:05:00Z" });
+    const tied = await repo.getById("note-tie-redirect");
+    expect(tied?.status).toBe("matched_tie");
+    const oldTieId = tied!.claim!.monarchTransactionId;
+
+    monarch.transactions.delete(oldTieId);
+    monarch.transactions.set("txn-tie-a-post", {
+      id: "txn-tie-a-post",
+      date: "2026-12-19",
+      amount: -30,
+      pending: false,
+      merchantName: "TARGET",
+      categoryId: "cat-groceries",
+      notes: "",
+      tags: [],
+      needsReview: false,
+    });
+    stubRedirect(monarch, oldTieId, "txn-tie-a-post");
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    const healed = await repo.getById("note-tie-redirect");
+    expect(healed?.status).toBe("matched_tie");
+    expect(healed?.claim?.monarchTransactionId).toBe("txn-tie-a-post");
+    expect(monarch.transactions.get("txn-tie-a-post")?.needsReview).toBe(true);
+    expect(monarch.transactions.get("txn-tie-a-post")?.categoryId).toBe(
+      "cat-clothing"
+    );
+  });
+
+  it("reuses healing logic in refreshMatchedNote when a matched transaction disappears", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-gone-on-open",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: false,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-gone-on-open",
+      rawText: "Cineplanet $14.50 popcorn",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    monarch.transactions.delete("txn-gone-on-open");
+
+    const refreshed = await sync.refreshMatchedNote(
+      "note-gone-on-open",
+      "2026-12-19T12:00:00Z"
+    );
+    expect(refreshed.status).toBe("parsed_pending_match");
+    expect(refreshed.claim).toBeNull();
+  });
+
+  it("updates matchedPending to false without overwriting edits when a pending transaction posts with the same ID", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-same-id-post",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: true,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-same-id",
+      rawText: "Cineplanet $14.50 popcorn",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    expect((await repo.getById("note-same-id"))?.claim?.matchedPending).toBe(
+      true
+    );
+
+    const txn = monarch.transactions.get("txn-same-id-post")!;
+    txn.pending = false;
+    txn.date = "2026-12-19";
+    txn.notes = "popcorn (edited)";
+    const updateCallsBefore = monarch.updateCalls.length;
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    expect(monarch.updateCalls.length).toBe(updateCallsBefore);
+    const updated = await repo.getById("note-same-id");
+    expect(updated?.claim?.monarchTransactionId).toBe("txn-same-id-post");
+    expect(updated?.claim?.matchedPending).toBe(false);
+    expect(updated?.claim?.matchedDate).toBe("2026-12-19");
+    expect(txn.notes).toBe("popcorn (edited)");
   });
 });
