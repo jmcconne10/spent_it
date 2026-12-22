@@ -339,7 +339,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       };
       await repo.save(released);
       log(
-        `Pending Monarch txn ${oldTxnId} disappeared for "${latest.store ?? latest.rawText}"; returning to match queue.`
+        `${latest.claim.matchedPending ? "Pending Monarch txn" : "Monarch txn"} ${oldTxnId} disappeared for "${latest.store ?? latest.rawText}"; returning to match queue.`
       );
       return released;
     }
@@ -366,10 +366,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       });
     }
 
-    const nextClaim: PreClaimSnapshot = {
-      ...applyFreshTransactionToClaim(latest.claim, fresh, categoryNameById),
-      monarchTransactionId: fresh.id,
-    };
+    const nextClaim = applyFreshTransactionToClaim(
+      latest.claim,
+      fresh,
+      categoryNameById
+    );
     const updated: PurchaseNote = {
       ...latest,
       primaryCategoryId: hasAppliedSplits
@@ -1155,6 +1156,7 @@ function applyFreshTransactionToClaim(
 
   return {
     ...claim,
+    monarchTransactionId: txn.id,
     matchedMerchantName: txn.merchantName || claim.matchedMerchantName,
     matchedAccountName: txn.accountName ?? null,
     matchedAmount: txn.amount,

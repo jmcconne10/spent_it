@@ -224,6 +224,16 @@ async function setupHarness(
   return { repo, monarch, sync };
 }
 
+function stubRedirect(
+  monarch: FakeMonarchHarness,
+  oldId: string,
+  newId: string
+): void {
+  const origGetTransaction = monarch.client.getTransaction;
+  monarch.client.getTransaction = async (id: string) =>
+    id === oldId ? origGetTransaction(newId) : origGetTransaction(id);
+}
+
 describe("SyncService", () => {
   it("parses raw note, auto-creates per-person tag, appends note, sets category, and leaves needsReview untouched on confident match", async () => {
     const { repo, monarch, sync } = await setupHarness(
@@ -1461,11 +1471,7 @@ describe("SyncService", () => {
     };
     monarch.transactions.delete("txn-pend-redirect");
     monarch.transactions.set(postedTxn.id, postedTxn);
-    const origGetTransaction = monarch.client.getTransaction;
-    monarch.client.getTransaction = async (id: string) =>
-      id === "txn-pend-redirect"
-        ? origGetTransaction("txn-post-redirect")
-        : origGetTransaction(id);
+    stubRedirect(monarch, "txn-pend-redirect", "txn-post-redirect");
 
     await sync.runSync({ now: "2026-12-19T12:00:00Z" });
 
@@ -1541,11 +1547,7 @@ describe("SyncService", () => {
       tags: [tag],
       needsReview: false,
     });
-    const origGetTransaction = monarch.client.getTransaction;
-    monarch.client.getTransaction = async (id: string) =>
-      id === "txn-pend-keep"
-        ? origGetTransaction("txn-post-keep")
-        : origGetTransaction(id);
+    stubRedirect(monarch, "txn-pend-keep", "txn-post-keep");
 
     const updateCallsBefore = monarch.updateCalls.length;
     await sync.runSync({ now: "2026-12-19T12:00:00Z" });
@@ -1625,11 +1627,7 @@ describe("SyncService", () => {
       tags: [],
       needsReview: false,
     });
-    const origGetTransaction = monarch.client.getTransaction;
-    monarch.client.getTransaction = async (id: string) =>
-      id === oldTieId
-        ? origGetTransaction("txn-tie-a-post")
-        : origGetTransaction(id);
+    stubRedirect(monarch, oldTieId, "txn-tie-a-post");
 
     await sync.runSync({ now: "2026-12-19T12:00:00Z" });
 
@@ -1691,5 +1689,66 @@ describe("SyncService", () => {
     );
     expect(refreshed.status).toBe("parsed_pending_match");
     expect(refreshed.claim).toBeNull();
+  });
+
+  it("updates matchedPending to false without overwriting edits when a pending transaction posts with the same ID", async () => {
+    const { repo, monarch, sync } = await setupHarness(
+      [
+        {
+          id: "txn-same-id-post",
+          date: "2026-12-18",
+          amount: -14.5,
+          pending: true,
+          merchantName: "CINEPLANET",
+          categoryId: "cat-groceries",
+          notes: "",
+          tags: [],
+          needsReview: false,
+        },
+      ],
+      async () => ({
+        status: "parsed",
+        engine: "apple",
+        purchase: {
+          store: "Cineplanet",
+          approximateAmount: 14.5,
+          purchasedAt: "2026-12-18",
+          parts: [
+            {
+              categoryId: "cat-sporting",
+              amount: 14.5,
+              description: "popcorn",
+            },
+          ],
+          primaryCategoryId: "cat-sporting",
+          conciseNote: "popcorn",
+        },
+      })
+    );
+
+    await repo.createRawNote({
+      id: "note-same-id",
+      rawText: "Cineplanet $14.50 popcorn",
+      capturedAt: "2026-12-18T19:00:00Z",
+    });
+    await sync.runSync({ now: "2026-12-18T19:05:00Z" });
+    expect((await repo.getById("note-same-id"))?.claim?.matchedPending).toBe(
+      true
+    );
+
+    const txn = monarch.transactions.get("txn-same-id-post")!;
+    txn.pending = false;
+    txn.date = "2026-12-19";
+    txn.notes = "popcorn (edited)";
+    const updateCallsBefore = monarch.updateCalls.length;
+
+    await sync.runSync({ now: "2026-12-19T12:00:00Z" });
+
+    expect(monarch.updateCalls.length).toBe(updateCallsBefore);
+    const updated = await repo.getById("note-same-id");
+    expect(updated?.claim?.monarchTransactionId).toBe("txn-same-id-post");
+    expect(updated?.claim?.matchedPending).toBe(false);
+    expect(updated?.claim?.matchedDate).toBe("2026-12-19");
+    expect(txn.notes).toBe("popcorn (edited)");
   });
 });
